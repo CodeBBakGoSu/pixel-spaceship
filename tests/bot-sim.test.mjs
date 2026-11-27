@@ -119,11 +119,12 @@ test('three seeds per profile make the same replay hashes and profile reports on
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstXpGainSeconds\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstDraftSeconds\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstLevelUpSeconds\b/);
+  assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstEvolutionSeconds\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\blevelUpsAt60Seconds\b/);
   assert.deepEqual(BOT_PROFILE_IDS.map(profile => first.runs.filter(run => run.profile === profile).map(run => run.outcome)), [
     ['clear', 'clear', 'clear'],
-    ['lost', 'lost', 'lost'],
-    ['timeout', 'timeout', 'timeout'],
+    ['clear', 'clear', 'clear'],
+    ['clear', 'clear', 'clear'],
   ]);
   for (const run of first.runs) {
     assert.match(run.stateHash, /^[a-f0-9]{64}$/);

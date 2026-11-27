@@ -105,6 +105,45 @@ test('checkpoint decoder ignores stale, incomplete, and corrupt storage', () => 
   for (const raw of [null, '{}', 'null', 'bad JSON', '[]']) assert.equal(decodeCheckpoint(raw), null);
 });
 
+test('a v2 Survivors checkpoint keeps its build and health fraction in the 100-HP economy', () => {
+  const before = stateAt(240 * 60);
+  const envelope = JSON.parse(encodeCheckpoint(before));
+  envelope.version = 2;
+  const state = envelope.state;
+  delete state.run.statLevels;
+  Object.assign(state.run, { damageUpgrades: 3, weaponLevels: { twin: 5 }, buffLevels: { 'hull-plating': 1 } });
+  state.phase = 'draft';
+  state.draft = ['damage', 'credits', 'twin'];
+  state.run.cards = state.draft.map(id => ({ id }));
+  state.hangar.hull = 1;
+  state.hull = 7.5;
+  state.maxHull = 12;
+  const { x, z } = state.player;
+  state.enemies = [{ ...makeEnemy(state, x, z + 60, 1), hp: 1 }];
+  state.chests.next = 2;
+
+  const restored = decodeCheckpoint(JSON.stringify(envelope), ground);
+  assert.deepEqual([restored.hull, restored.maxHull, restored.hangar.hull], [78, 125, 10]);
+  assert.deepEqual(restored.run.statLevels, { 'stat-atk': 2 });
+  assert.deepEqual(restored.run.weaponLevels, { twin: 5 });
+  assert.deepEqual(restored.run.buffLevels, { 'hull-plating': 1 });
+  assert.equal(restored.enemies[0].hp, 20);
+  assert.equal(restored.chests.next, undefined);
+  assert.equal(restored.midbossSchedule.next, 1);
+  assert.equal(new Set(restored.draft).size, 3);
+  assert.ok(!restored.draft.includes('damage'));
+  assert.deepEqual(restored.draft, restored.run.cards.map(card => card.id));
+});
+
+test('a v2 8:00 checkpoint migrates the Ace hull ratio', () => {
+  const envelope = JSON.parse(encodeCheckpoint(stateAt(480 * 60)));
+  envelope.version = 2;
+  delete envelope.state.run.statLevels;
+  Object.assign(envelope.state.boss, { hp: 2100, maxHp: 4200 });
+  const restored = decodeCheckpoint(JSON.stringify(envelope), ground);
+  assert.deepEqual([restored.boss.hp, restored.boss.maxHp], [1100, 2200]);
+});
+
 test('an old world checkpoint refreshes POI coordinates even in the same logical cell', () => {
   const before = stateAt(7200);
   assert.deepEqual([before.worldRegion.x, before.worldRegion.z], [0, -1]);
@@ -132,6 +171,7 @@ test('a v1 checkpoint upgrades skimmer volleys, turret flak and the world when r
   turret.alt = 40;
   turret.tell = { kind: 'flak', x, z: z + 52, alt: 125, until: before.tick + 1 };
   before.enemies = [skimmer, turret];
+  before.phaseDirector.isolationUntil = 0;
   delete before.worldRegion;
   delete before.worldSites;
   before.arena.radius = 560;

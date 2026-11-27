@@ -1,11 +1,11 @@
-import { DRAFT_RULES, EVOLUTIONS, FAMILIES, WEAPON_IDS, WEAPONS, type BuffId, type DraftChoiceId, type EvolutionId,
+import { DRAFT_RULES, EVOLUTIONS, FAMILIES, STAT_UPGRADES, WEAPON_IDS, WEAPONS, type BuffId, type DraftChoiceId, type EvolutionId,
   type FamilyId, type GearId, type WeaponId } from './data/items.ts';
 import { createTranslator, type Language } from './i18n.ts';
 import { isBuffId, isWeaponId, type DraftCard, type RunProgression } from './progression.ts';
 
 type Translator = ReturnType<typeof createTranslator>;
 type FamilyTier = (typeof FAMILIES)[FamilyId][number];
-type Category = FamilyId | 'buff' | 'supply';
+type Category = FamilyId | 'buff' | 'stat' | 'supply';
 export type LevelPip = 'owned' | 'gain' | 'empty';
 
 export type DraftCardModel = {
@@ -16,6 +16,8 @@ export type DraftCardModel = {
   growth?: string;
   family: Category;
   familyLabel: string;
+  category?: DraftCard['category'];
+  categoryLabel?: string;
   pips: LevelPip[];
   levelLabel: string;
   variant: DraftCard['variant'];
@@ -96,11 +98,17 @@ function weaponGrowth(id: WeaponId, current: number, next: number, t: Translator
   const meters = Math.round, seconds = (n: number) => n / 60;
   switch (id) {
     case 'twin': {
-      const { barrels, pierce, tracerScale, fanDegrees } = WEAPONS.twin.tuning;
+      const { barrels, pierce, damage, damageScale, cooldownTicks, cooldownScale, fanDegrees } = WEAPONS.twin.tuning;
       change(barrels, 'draft.growth.volley');
-      change(tracerScale, 'draft.growth.tracer', n => Math.round((n - 1) * 100));
       change(fanDegrees, 'draft.growth.fan');
       if (pierce[to] > pierce[from]) add('loadout.bonus.pierce', pierce[to] - pierce[from]);
+      if (damageScale[from] !== damageScale[to]) gains.push(t('draft.growth.damage', {
+        from: damage * damageScale[from], to: damage * damageScale[to],
+      }));
+      if (cooldownScale[from] !== cooldownScale[to]) {
+        const interval = (rank: number) => seconds(Math.round(cooldownTicks * cooldownScale[rank])).toFixed(2);
+        gains.push(t('draft.growth.cooldown', { from: interval(from), to: interval(to) }));
+      }
       break;
     }
     case 'pods': {
@@ -171,14 +179,17 @@ function weaponGrowth(id: WeaponId, current: number, next: number, t: Translator
 
 export function buildDraftCardModel(card: DraftCard, run: RunProgression, language: Language): DraftCardModel {
   const t = createTranslator(language);
-  const { id, currentLevel, nextLevel, variant } = card;
+  const { id, category, currentLevel, nextLevel, variant } = card;
   const weapon = isWeaponId(id), buff = isBuffId(id);
-  const family = weapon ? WEAPONS[id].family : buff ? 'buff' : 'supply';
-  const capped = id === 'damage' && currentLevel === card.maxLevel;
-  const copyKey = capped ? 'draft.damageCap' : `item.${id}` as const;
-  const maxLevel = capped ? 0 : card.maxLevel;
+  const family = weapon ? WEAPONS[id].family : buff ? 'buff' : category === 'stat' ? 'stat' : 'supply';
+  const copyKey = `item.${id}` as const;
+  const maxLevel = weapon || buff ? card.maxLevel : 0;
+  const { perLevel, minimum } = STAT_UPGRADES['stat-aspd'];
+  const description = id === 'stat-aspd' && 1 - perLevel * nextLevel < minimum
+    ? t('draft.aspdFloor', { from: (1 - perLevel * currentLevel).toFixed(2), to: minimum.toFixed(2) })
+    : t(`${copyKey}.copy`);
   let setPreview: DraftCardModel['setPreview'];
-  if (family !== 'buff' && family !== 'supply') {
+  if (family !== 'buff' && family !== 'stat' && family !== 'supply') {
     const count = equippedCount(run.weaponLevels, family) + Number(currentLevel === 0);
     const { tier, bonus, nextThreshold } = familyModel(family, count, t);
     const label = tier ? t('draft.setPreview', { tier, bonus }) : t('draft.setProgress', { count, threshold: nextThreshold ?? 2 });
@@ -186,14 +197,15 @@ export function buildDraftCardModel(card: DraftCard, run: RunProgression, langua
   }
 
   return {
-    icon: capped ? 'credits' : id, name: t(`${copyKey}.title`),
-    effect: weapon || buff ? t(`draft.effect.${id}`) : t(`${copyKey}.copy`),
+    icon: id, name: t(`${copyKey}.title`),
+    effect: id === 'hull-plating' ? description : weapon || buff ? t(`draft.effect.${id}`) : description,
     growth: weapon ? weaponGrowth(id, currentLevel, nextLevel, t) : undefined,
-    description: t(`${copyKey}.copy`), family,
-    familyLabel: family === 'buff' ? t('loadout.buffs') : family === 'supply' ? t('loadout.supply') : t(`loadout.family.${family}`),
+    description, family, category, categoryLabel: t(`draft.category.${category}`),
+    familyLabel: family === 'buff' || family === 'stat' || family === 'supply'
+      ? t(`draft.category.${family}`) : t(`loadout.family.${family}`),
     pips: levelPips(currentLevel, nextLevel, maxLevel),
     levelLabel: !maxLevel ? '' : currentLevel !== 0 ? t('draft.levels', { from: currentLevel, to: nextLevel })
-      : nextLevel > 1 ? t('draft.newAtLevel', { level: nextLevel }) : t('draft.new'),
+      : t('chest.level', { level: nextLevel }),
     variant, variantLabel: variant === 'normal' ? '' : t(`draft.${variant}`),
     cost: variant === 'risky' ? t('draft.riskCost', { hull: DRAFT_RULES.riskHull }) : '',
     pairHint: card.pairHint ? t('draft.pair') : undefined,
@@ -206,21 +218,24 @@ function fillSlots(equipped: SlotModel[], capacity: number, hint: string): SlotM
     : equipped[i] ?? { kind: 'empty' });
 }
 
+export function equippedWeaponSlots(run: RunProgression, t: Translator): Extract<SlotModel, { kind: 'equipped' }>[] {
+  return (Object.entries(run.weaponLevels) as [WeaponId, number][]).filter(([, level]) => level > 0)
+    .map(([id, level]) => {
+      const evolution = run.evolutions[id], icon = evolution ?? id;
+      return { kind: 'equipped', id, icon, name: t(`item.${icon}.title`), level, maxLevel: DRAFT_RULES.maxWeaponLevel,
+        evolved: !!evolution, family: WEAPONS[id].family };
+    });
+}
+
 export function buildSlotHudModel(run: RunProgression, language: Language) {
   const t = createTranslator(language);
-  const weapons = (Object.entries(run.weaponLevels) as [WeaponId, number][]).filter(([, level]) => level > 0).map(([id, level]): SlotModel => {
-    const evolution = run.evolutions[id];
-    const icon = evolution ?? id;
-    return { kind: 'equipped', id, icon, name: t(`item.${icon}.title`), level, maxLevel: DRAFT_RULES.maxWeaponLevel,
-      evolved: !!evolution, family: WEAPONS[id].family };
-  });
   const buffs = (Object.entries(run.buffLevels) as [BuffId, number][]).filter(([, level]) => level > 0).map(([id, level]): SlotModel => (
     { kind: 'equipped', id, icon: id, name: t(`item.${id}.title`), level, maxLevel: DRAFT_RULES.maxBuffLevel, evolved: false }
   ));
   const unlockSeconds = DRAFT_RULES.weaponUnlockTick / 60;
   const weaponUnlock = `${Math.floor(unlockSeconds / 60)}:${String(unlockSeconds % 60).padStart(2, '0')}`;
   return {
-    weapons: fillSlots(weapons, run.weaponSlots, weaponUnlock),
+    weapons: fillSlots(equippedWeaponSlots(run, t), run.weaponSlots, weaponUnlock),
     buffs: fillSlots(buffs, run.buffSlots, t('loadout.buffUnlock', { rank: DRAFT_RULES.buffUnlockRank })),
     families: families.map(family => familyModel(family, equippedCount(run.weaponLevels, family), t)),
   };

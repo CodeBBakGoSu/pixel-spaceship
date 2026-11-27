@@ -14,7 +14,7 @@ const sortie = (seed = 1, ground = sea) => createStage(parseStageOptions(`?mode=
 const nearRadius = (HOSTILE_HIT_RADIUS + HOSTILE_GRAZE_RADIUS) / 2;
 const bolt = (stage, x, z, alt = stage.player.altitude) => ({
   kind: 'hostile', x: stage.player.x + x, z: stage.player.z + z, alt,
-  vx: 0, vz: 120, life: 1, damage: 2, volley: 0, nearMiss: false, lockId: null,
+  vx: 0, vz: 120, life: 1, damage: 12, volley: 0, nearMiss: false, lockId: null,
 });
 
 test('graze fires once on the outgoing same-band near miss without editing the shot or scoring', () => {
@@ -51,7 +51,8 @@ test('vertically separated and terrain-stopped bullets produce no graze while gr
 
 test('a true 3D hit reports actual damage and direction, then opens 60 deterministic ticks of protection', () => {
   const stage = sortie();
-  stage.shots.push(bolt(stage, 0, -6, stage.player.altitude + HOSTILE_HIT_RADIUS / 2));
+  const { x, z, altitude } = stage.player;
+  fireHostile(stage, { kind: 'patrol', x, z: z - 6, alt: altitude + HOSTILE_HIT_RADIUS / 2 }, 120);
   const hits = [], impacts = [];
   const events = {
     hit: (...args) => hits.push(args),
@@ -59,8 +60,8 @@ test('a true 3D hit reports actual damage and direction, then opens 60 determini
     graze: () => assert.fail('hits and shielded bullets cannot graze'),
   };
   advanceShots(stage, sea, events);
-  assert.equal(stage.hull, stage.maxHull - 3);
-  assert.equal(hits[0][0], 3);
+  assert.equal(stage.hull, stage.maxHull - 12);
+  assert.equal(hits[0][0], 12);
   assert.ok(hits[0][2] < stage.player.z);
   assert.equal(impacts.length, 1);
   const second = bolt(stage, 0, -6);
@@ -69,6 +70,7 @@ test('a true 3D hit reports actual damage and direction, then opens 60 determini
   assert.deepEqual(stage.shots, [second]);
   assert.equal(hits.length, 1);
   stage.shots.length = 0;
+  assert.equal(HOSTILE_IFRAME_TICKS, 60);
   for (let i = 1; i < HOSTILE_IFRAME_TICKS; i++) {
     stepStage(stage, {}, sea);
     assert.ok(stage.invulnerability > 0, `tick ${i} is protected`);

@@ -2,8 +2,8 @@ import { type HostileShape } from './data/hostile-fire.ts';
 import { HOSTILE_SHOT_LIMIT, PICKUP_LIMIT, PLAYER_SHOT_LIMIT } from './data/run-balance.ts';
 import { scaleTravel } from './data/speed.ts';
 import { TERRAIN_STREAM } from './data/terrain-stream.ts';
-import { ENEMY_KINDS, type RegularEnemyKind } from './enemy-kinds.ts';
-import { BOOST_SPEED, CRUISE_SPEED } from './flight.ts';
+import { ENEMY_KINDS, SURVIVOR_ENEMY_STATS, type RegularEnemyKind } from './enemy-kinds.ts';
+import { playerFlightSpeeds } from './flight.ts';
 import type { CombatEvents } from './hostile-events.ts';
 import { advanceShots, BANDS, clamp, MINE_LIMIT, STEP } from './stage-combat.ts';
 import { makeEnemy } from './stage-enemies.ts';
@@ -12,7 +12,7 @@ import { makeAce, setAceTell } from './ace.ts';
 
 const SHAPES = ['orb', 'needle', 'diamond'] as const;
 const KINDS = Object.keys(ENEMY_KINDS).filter((kind): kind is RegularEnemyKind => kind !== 'gnat') as RegularEnemyKind[];
-const POSE = { x: -128, z: -320, yaw: 0, bank: 0, vx: 0, vz: CRUISE_SPEED };
+const POSE = { x: -128, z: -320, yaw: 0, bank: 0, vx: 0 };
 const STRESS_ORIGIN = { x: 6 * TERRAIN_STREAM.chunkSize - 32, z: -5.5 * TERRAIN_STREAM.chunkSize };
 const FIXTURE_TICK = 24_000;
 const STRESS_TICK = 26_640;
@@ -27,17 +27,18 @@ export function createHostileFixture(state: StageState, query: URLSearchParams, 
   const altitude = Number.isFinite(rawAlt) ? clamp(rawAlt, BANDS[0], BANDS[2]) : BANDS[1];
   state.tick = stress ? STRESS_TICK : FIXTURE_TICK + (cue === 'shield' && query.get('blink') === '1' ? 4 : 0);
   const { player: p } = state;
+  const speeds = playerFlightSpeeds(state.run);
   const pose = (height: number) => {
-    Object.assign(p, POSE);
+    Object.assign(p, POSE, { vz: speeds.cruise });
     if (boostFlight) Object.assign(p, STRESS_ORIGIN);
     p.altitude = height;
   };
   pose(altitude);
-  state.speed = CRUISE_SPEED;
+  state.speed = speeds.cruise;
 
   const shot = (x: number, z: number, alt: number, vx = 0, vz = -78): Shot => ({
     x: p.x + x, z: p.z + z, alt, vx: scaleTravel(vx), vz: scaleTravel(vz), kind: 'hostile', life: 3.75,
-    damage: 2, volley: 0, nearMiss: false, lockId: null,
+    damage: state.run ? SURVIVOR_ENEMY_STATS.patrol.shot : 2, volley: 0, nearMiss: false, lockId: null,
   });
 
   function add(events: CombatEvents | undefined, bullet: Shot, shape: HostileShape): void {
@@ -48,15 +49,15 @@ export function createHostileFixture(state: StageState, query: URLSearchParams, 
   function fillStress(events?: CombatEvents): void {
     pose(110);
     if (boostFlight) {
-      const turnRate = 1.7, radius = BOOST_SPEED / turnRate;
+      const turnRate = 1.7, radius = speeds.boost / turnRate;
       const angle = (state.tick - STRESS_TICK) * STEP * turnRate;
       p.x += radius * (1 - Math.cos(angle));
       p.z += radius * Math.sin(angle);
       p.yaw = angle;
-      p.vx = BOOST_SPEED * Math.sin(angle);
-      p.vz = BOOST_SPEED * Math.cos(angle);
+      p.vx = speeds.boost * Math.sin(angle);
+      p.vz = speeds.boost * Math.cos(angle);
       p.bank = 1.2;
-      state.speed = BOOST_SPEED;
+      state.speed = speeds.boost;
       state.boosting = true;
       state.boostTicks = 32;
     }
@@ -123,7 +124,7 @@ export function createHostileFixture(state: StageState, query: URLSearchParams, 
       for (let i = 0; i < 3; i++) add(undefined, shot(7.4 + i * 0.5, 3 + i, altitude, 0, -300), 'orb');
       advanceShots(state, ground, events);
     } else if (cue === 'shield') {
-      state.hull = state.maxHull - 3;
+      state.hull = Math.round(state.maxHull * 0.7);
       state.invulnerability = 0.61;
     }
     if (closeup) {

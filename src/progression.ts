@@ -1,11 +1,14 @@
 import {
-  BUFFS, BUFF_IDS, DRAFT_RULES, EVOLUTIONS, OVERFLOW_IDS, STARTER_SHIP, WEAPON_IDS,
-  type BuffId, type DraftChoiceId, type EvolutionId, type GearId, type WeaponId,
+  BUFFS, BUFF_IDS, DRAFT_RULES, EVOLUTIONS, OVERFLOW_IDS, STARTER_SHIP, STAT_IDS, STAT_UPGRADES, WEAPON_IDS,
+  type BuffId, type DraftChoiceId, type EvolutionId, type GearId, type StatId, type WeaponId,
 } from './data/items.ts';
 import { random, rngStream } from './stage-random.ts';
 
+export type DraftCategory = 'new-weapon' | 'weapon-upgrade' | 'stat' | 'buff' | 'supply';
+
 export type DraftCard = {
   id: DraftChoiceId;
+  category: DraftCategory;
   currentLevel: number;
   nextLevel: number;
   maxLevel: number;
@@ -25,6 +28,7 @@ export type ProgressionOptions = {
 export type RunProgression = {
   weaponLevels: Partial<Record<WeaponId, number>>;
   buffLevels: Partial<Record<BuffId, number>>;
+  statLevels: Partial<Record<StatId, number>>;
   evolutions: Partial<Record<WeaponId, EvolutionId>>;
   weaponSlots: number;
   buffSlots: number;
@@ -39,7 +43,6 @@ export type RunProgression = {
   skips: number;
   banished: GearId[];
   credits: number;
-  damageUpgrades: number;
 };
 
 const buffPairs = Object.fromEntries(
@@ -52,7 +55,7 @@ function draftCharges(value: number | undefined, fallback: number, cap: number):
 
 export function createProgression(seed: number, options: ProgressionOptions = {}): RunProgression {
   return {
-    weaponLevels: { [STARTER_SHIP.weapon]: 1 }, buffLevels: {}, evolutions: {},
+    weaponLevels: { [STARTER_SHIP.weapon]: 1 }, buffLevels: {}, statLevels: {}, evolutions: {},
     weaponSlots: DRAFT_RULES.baseSlots,
     buffSlots: (options.rank ?? 0) >= DRAFT_RULES.buffUnlockRank ? DRAFT_RULES.maxSlots : DRAFT_RULES.baseSlots,
     weapons: [...new Set<WeaponId>(options.weapons ?? ['twin', 'pods'])], buffs: [...new Set(options.buffs ?? [])],
@@ -60,7 +63,23 @@ export function createProgression(seed: number, options: ProgressionOptions = {}
     rerolls: draftCharges(options.rerolls, DRAFT_RULES.rerolls, DRAFT_RULES.maxRerolls),
     banishes: draftCharges(options.banishes, 0, DRAFT_RULES.maxBanishes),
     skips: draftCharges(options.skips, 0, DRAFT_RULES.maxSkips),
-    banished: [], credits: 0, damageUpgrades: 0,
+    banished: [], credits: 0,
+  };
+}
+
+function statLevel(run: RunProgression | null, id: StatId): number {
+  return run?.statLevels?.[id] ?? 0;
+}
+
+export function runStats(run: RunProgression | null) {
+  const speed = STAT_UPGRADES['stat-aspd'];
+  const plating = BUFFS['hull-plating'].levels[(run?.buffLevels['hull-plating'] ?? 0) - 1];
+  return {
+    atk: 1 + STAT_UPGRADES['stat-atk'].perLevel * statLevel(run, 'stat-atk'),
+    def: STAT_UPGRADES['stat-def'].perLevel * statLevel(run, 'stat-def'),
+    aspd: Math.max(speed.minimum, 1 - speed.perLevel * statLevel(run, 'stat-aspd')),
+    spd: 1 + STAT_UPGRADES['stat-spd'].perLevel * statLevel(run, 'stat-spd'),
+    maxHullBonus: STAT_UPGRADES['stat-hp'].perLevel * statLevel(run, 'stat-hp') + (plating?.maxHull ?? 0),
   };
 }
 
@@ -70,7 +89,9 @@ export function updateRunSlots(run: RunProgression, tick: number, bossReady = fa
 }
 
 export function runXpCost(level: number): number {
-  return DRAFT_RULES.xpBase + Math.round(DRAFT_RULES.xpPerLevel * level);
+  const { xpBase, xpPerLevel, xpLateStartLevel, xpLatePerLevel } = DRAFT_RULES;
+  const lateLevels = Math.max(0, level - xpLateStartLevel);
+  return xpBase + Math.round(xpPerLevel * level + xpLatePerLevel * lateLevels);
 }
 
 export function isWeaponId(id: DraftChoiceId): id is WeaponId {
@@ -81,6 +102,10 @@ export function isBuffId(id: DraftChoiceId): id is BuffId {
   return (BUFF_IDS as readonly string[]).includes(id);
 }
 
+export function isStatId(id: DraftChoiceId): id is StatId {
+  return (STAT_IDS as readonly string[]).includes(id);
+}
+
 function maximumLevel(id: GearId): number {
   return isWeaponId(id) ? DRAFT_RULES.maxWeaponLevel : DRAFT_RULES.maxBuffLevel;
 }
@@ -89,72 +114,93 @@ function gearLevel(run: RunProgression, id: GearId): number {
   return (isWeaponId(id) ? run.weaponLevels[id] : run.buffLevels[id]) ?? 0;
 }
 
-function pickRandom<T>(run: RunProgression, pool: T[]): T {
-  return pool.splice(Math.floor(random(run.draftRng) * pool.length), 1)[0];
+function randomChoice<T>(rng: { rng: number }, pool: readonly T[]): T {
+  return pool[Math.floor(random(rng) * pool.length)];
 }
 
-function gearCard(run: RunProgression, id: GearId): DraftCard {
+function gearCard(run: RunProgression, id: GearId, useVariants = true): DraftCard {
   const currentLevel = gearLevel(run, id);
   const maxLevel = maximumLevel(id);
-  const luck = BUFFS['salvage-beacon'].levels[(run.buffLevels['salvage-beacon'] ?? 0) - 1]?.luck ?? 0;
-  const roll = random(run.draftRng);
-  const overchargedChance = DRAFT_RULES.overchargedChance + luck;
   let variant: DraftCard['variant'] = 'normal';
-  if (currentLevel <= maxLevel - 2) {
+  if (useVariants && currentLevel <= maxLevel - 2) {
+    const luck = BUFFS['salvage-beacon'].levels[(run.buffLevels['salvage-beacon'] ?? 0) - 1]?.luck ?? 0;
+    const roll = random(run.draftRng);
+    const overchargedChance = DRAFT_RULES.overchargedChance + luck;
     if (roll < overchargedChance) variant = 'overcharged';
     else if (roll < overchargedChance + DRAFT_RULES.riskyChance && run.canTradeHull) variant = 'risky';
   }
-  const pair = isWeaponId(id) ? EVOLUTIONS[id].buff : buffPairs[id];
-  return { id, currentLevel, nextLevel: currentLevel + (variant === 'normal' ? 1 : 2), maxLevel, variant,
-    pairHint: currentLevel === 0 && gearLevel(run, pair) > 0 };
+  const weapon = isWeaponId(id);
+  const category = weapon ? currentLevel ? 'weapon-upgrade' : 'new-weapon' : 'buff';
+  const pair = weapon ? EVOLUTIONS[id].buff : buffPairs[id];
+  return { id, category, currentLevel, nextLevel: currentLevel + (variant === 'normal' ? 1 : 2), maxLevel, variant,
+    pairHint: useVariants && currentLevel === 0 && gearLevel(run, pair) > 0 };
 }
 
-function overflowCard(run: RunProgression, id: typeof OVERFLOW_IDS[number]): DraftCard {
-  const maxLevel = id === 'damage' ? DRAFT_RULES.maxDamageUpgrades : 0;
-  const currentLevel = id === 'damage' ? run.damageUpgrades : 0;
-  return { id, currentLevel, maxLevel, nextLevel: Math.min(currentLevel + 1, maxLevel), variant: 'normal', pairHint: false };
+function statCard(run: RunProgression, id: StatId): DraftCard {
+  const currentLevel = statLevel(run, id);
+  return { id, category: 'stat', currentLevel, nextLevel: currentLevel + 1, maxLevel: STAT_UPGRADES[id].maxLevel ?? 0,
+    variant: 'normal', pairHint: false };
 }
 
-function eligibleGear(run: RunProgression, held: DraftChoiceId[] = []) {
-  const canAddWeapon = Object.keys(run.weaponLevels).length < run.weaponSlots;
-  const canAddBuff = Object.keys(run.buffLevels).length < run.buffSlots;
+function eligibleGear(run: RunProgression) {
+  const canAddWeapon = WEAPON_IDS.filter(id => gearLevel(run, id) > 0).length < run.weaponSlots;
+  const canAddBuff = BUFF_IDS.filter(id => gearLevel(run, id) > 0).length < run.buffSlots;
   const pairedWeaponAvailable = (buff: BuffId): boolean => {
     const weapon = buffPairs[buff];
     return gearLevel(run, weapon) > 0 || canAddWeapon && run.weapons.includes(weapon) && !run.banished.includes(weapon);
   };
-  const pairedBuffEligible = (id: GearId): boolean => {
-    if (!isBuffId(id) || id !== 'flare-bay' && id !== 'ordnance-rack') return true;
-    return pairedWeaponAvailable(id);
-  };
-  const eligible = (id: GearId, canAdd: boolean, heldIds: DraftChoiceId[] = held): boolean => {
+  const eligible = (id: GearId, canAdd: boolean): boolean => {
     const level = gearLevel(run, id);
-    return !heldIds.includes(id) && !run.banished.includes(id) && level < maximumLevel(id) && (level > 0 || canAdd)
-      && pairedBuffEligible(id);
+    return !run.banished.includes(id) && level < maximumLevel(id) && (level > 0 || canAdd);
   };
-  const isEligible = (id: GearId): boolean => eligible(id, isWeaponId(id) ? canAddWeapon : canAddBuff, []);
-  return { weapons: run.weapons.filter(id => eligible(id, canAddWeapon)),
-    buffs: run.buffs.filter(id => eligible(id, canAddBuff)), isEligible };
+  const weapons = WEAPON_IDS.filter(id => eligible(id, canAddWeapon && run.weapons.includes(id)));
+  const buffs = BUFF_IDS.filter(id => eligible(id, canAddBuff && run.buffs.includes(id))
+    && (id !== 'flare-bay' && id !== 'ordnance-rack' || pairedWeaponAvailable(id)));
+  return { weapons, buffs };
+}
+
+function eligibleStats(run: RunProgression): StatId[] {
+  return STAT_IDS.filter(id => {
+    const cap = STAT_UPGRADES[id].maxLevel;
+    return cap === null || statLevel(run, id) < cap;
+  });
 }
 
 function deal(run: RunProgression, keep: DraftCard[] = []): DraftCard[] {
-  const { isEligible } = eligibleGear(run);
-  const cards = keep.filter(card => {
-    if (isWeaponId(card.id) || isBuffId(card.id)) return isEligible(card.id);
-    return true;
-  });
-  const remaining = DRAFT_RULES.cardCount - cards.length;
-  const held = cards.map(card => card.id);
-  const { weapons, buffs } = eligibleGear(run, held);
-  if (remaining > 0 && run.draftsResolved === 0 && weapons.length && !held.some(isWeaponId)) {
-    cards.push(gearCard(run, pickRandom(run, weapons)));
+  const { weapons, buffs } = eligibleGear(run);
+  const stats = eligibleStats(run);
+  const pools: { category: Exclude<DraftCategory, 'supply'>; ids: (GearId | StatId)[] }[] = [
+    { category: 'new-weapon', ids: weapons.filter(id => !gearLevel(run, id)) },
+    { category: 'weapon-upgrade', ids: weapons.filter(id => gearLevel(run, id) > 0) },
+    { category: 'stat', ids: stats },
+    { category: 'buff', ids: buffs },
+  ];
+  const legal: DraftChoiceId[] = [...weapons, ...buffs, ...stats];
+  const cards = keep.filter(card => legal.includes(card.id));
+  const held = new Set(cards.map(card => card.id));
+  const represented = new Set(cards.map(card => card.category));
+  const take = (id: GearId | StatId) => {
+    const card = isStatId(id) ? statCard(run, id) : gearCard(run, id);
+    cards.push(card);
+    held.add(id);
+    represented.add(card.category);
+  };
+  if (run.draftsResolved === 0 && weapons.length && !cards.some(card => isWeaponId(card.id))) {
+    const weaponPools = pools.slice(0, 2).filter(pool => pool.ids.length);
+    take(randomChoice(run.draftRng, randomChoice(run.draftRng, weaponPools).ids));
   }
-  const pool: GearId[] = [...weapons, ...buffs];
-  while (cards.length < DRAFT_RULES.cardCount && pool.length) cards.push(gearCard(run, pickRandom(run, pool)));
-  const overflow: readonly (typeof OVERFLOW_IDS[number])[] = run.damageUpgrades < DRAFT_RULES.maxDamageUpgrades
-    ? OVERFLOW_IDS : ['repair', 'credits', 'damage'];
-  for (const id of overflow) {
+  while (cards.length < DRAFT_RULES.cardCount) {
+    const options = pools.map(pool => ({ ...pool, ids: pool.ids.filter(id => !held.has(id)) })).filter(pool => pool.ids.length);
+    if (!options.length) break;
+    const unused = options.filter(pool => !represented.has(pool.category));
+    // Offer a second category when possible, then sometimes return to an already represented category.
+    const mix = unused.length && (represented.size < 2 || random(run.draftRng) < 0.65);
+    const pool = randomChoice(run.draftRng, mix ? unused : options);
+    take(randomChoice(run.draftRng, pool.ids));
+  }
+  for (const id of OVERFLOW_IDS) {
     if (cards.length >= DRAFT_RULES.cardCount) break;
-    if (!held.includes(id)) cards.push(overflowCard(run, id));
+    cards.push({ id, category: 'supply', currentLevel: 0, nextLevel: 0, maxLevel: 0, variant: 'normal', pairHint: false });
   }
   return cards;
 }
@@ -176,11 +222,8 @@ function applyCard(run: RunProgression, card: DraftCard): void {
   const { id } = card;
   if (isWeaponId(id)) run.weaponLevels[id] = card.nextLevel;
   if (isBuffId(id)) run.buffLevels[id] = card.nextLevel;
+  if (isStatId(id)) run.statLevels[id] = card.nextLevel;
   if (id === 'credits') run.credits += DRAFT_RULES.creditReward;
-  if (id === 'damage') {
-    if (run.damageUpgrades < DRAFT_RULES.maxDamageUpgrades) run.damageUpgrades = card.nextLevel;
-    else run.credits += DRAFT_RULES.cappedDamageCredit;
-  }
 }
 
 export function applyRunPick(run: RunProgression, id: DraftChoiceId): DraftCard | null {
@@ -206,14 +249,8 @@ export function rollBonusUpgrade(run: RunProgression, rng: { rng: number }): Dra
   const legal: GearId[] = [...weapons, ...buffs];
   const owned = legal.filter(id => gearLevel(run, id) > 0);
   const pool = owned.length ? owned : legal;
-  let card: DraftCard;
-  if (pool.length) {
-    const id = pool[Math.floor(random(rng) * pool.length)];
-    const currentLevel = gearLevel(run, id);
-    card = { id, currentLevel, nextLevel: currentLevel + 1, maxLevel: maximumLevel(id), variant: 'normal', pairHint: false };
-  } else {
-    card = overflowCard(run, OVERFLOW_IDS[Math.floor(random(rng) * OVERFLOW_IDS.length)]);
-  }
+  const card = pool.length ? gearCard(run, randomChoice(rng, pool), false)
+    : statCard(run, randomChoice(rng, eligibleStats(run)));
   applyCard(run, card);
   return card;
 }

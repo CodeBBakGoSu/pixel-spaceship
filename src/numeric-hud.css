@@ -158,8 +158,6 @@
 
 .phone-layout .hud .scorebox strong { font-size: 11px; letter-spacing: 0; }
 .phone-layout .hud .scorebox small { font-size: 9px; }
-.phone-layout .hud .scorebox .bill-count:not([hidden]) { font-size: 9px; }
-.phone-layout .hud .scorebox .bill-count .gear-icon { width: 9px; height: 9px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .numeric-hud #hull-value[data-tone="critical"] { animation: hud-hull-blink 0.72s steps(2, jump-none) infinite; }

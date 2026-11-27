@@ -29,17 +29,17 @@ test('each recipe requires its own max-level weapon and paired buff and evolves 
 test('family bonuses use the strongest tier independently and apply in any view', () => {
   const state = start();
   state.run.weaponLevels = { twin: 1, pods: 1, rail: 1, ion: 1 };
-  assert.equal(weaponDamage(state, 'twin', 1), 1.15);
-  assert.equal(weaponDamage(state, 'rail', 1), 1.15);
+  assert.equal(weaponDamage(state, 'twin', 1), 1.10);
+  assert.equal(weaponDamage(state, 'rail', 1), 1.10);
   assert.equal(weaponDamage(state, 'seeker', 1), 1);
   state.run.weaponLevels = { twin: 1, pods: 1, flak: 1 };
-  assert.deepEqual(familyBonus(state, 'twin'), { count: 3, damageScale: 1.3, pierce: 1 });
+  assert.deepEqual(familyBonus(state, 'twin'), { count: 3, damageScale: 1.20, pierce: 1 });
   state.run.weaponLevels = { rail: 1, ion: 1, drones: 1, arc: 1 };
   const results = ['overhead', 'chase', 'cockpit'].map(view => {
     state.view = view;
     return [weaponDamage(state, 'arc', 1), weaponCooldown(state, 'arc', 100)];
   });
-  assert.deepEqual(results, [[1.45, 90], [1.45, 90], [1.45, 90]]);
+  assert.deepEqual(results, [[1.30, 90], [1.30, 90], [1.30, 90]]);
 });
 
 test('bonus upgrades consume only their named RNG and do not spend XP or a draft', () => {
@@ -74,7 +74,7 @@ test('chest upgrades do not rank up owned ordnance buffs without their weapon', 
 
 test('only the two evolution crates evolve a valid recipe and the modal freezes active ticks', () => {
   const state = start();
-  state.tick = 60 * 205;
+  state.tick = 60 * 180;
   state.run.weaponLevels.twin = 7;
   state.run.buffLevels['overdrive-coil'] = 1;
   state.phase = 'chest';

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUFFS, BUFF_IDS, CHESTS, DRAFT_RULES, EVOLUTIONS, FAMILIES, BILLS, WEAPONS, WEAPON_IDS } from '../src/data/items.ts';
-import { applyRunPick, banishRunCard, createProgression, openRunDraft, rerollRunDraft, runXpCost, skipRunDraft, updateRunSlots } from '../src/progression.ts';
+import { BUFFS, BUFF_IDS, CHESTS, DRAFT_RULES, EVOLUTIONS, FAMILIES, BILLS, STAT_IDS, STAT_UPGRADES, WEAPONS, WEAPON_IDS } from '../src/data/items.ts';
+import { applyRunPick, banishRunCard, createProgression, openRunDraft, rerollRunDraft, runStats, runXpCost, skipRunDraft, updateRunSlots } from '../src/progression.ts';
 import { random, rngStream } from '../src/stage-random.ts';
 import { strings } from '../src/i18n.ts';
 
@@ -17,13 +17,13 @@ test('all ten weapons have one distinct buff recipe and a family, with localized
     assert.ok(FAMILIES[WEAPONS[id].family]);
     assert.ok(BUFFS[EVOLUTIONS[id].buff]);
   }
-  for (const id of [...WEAPON_IDS, ...BUFF_IDS, 'repair', 'damage', 'credits', ...Object.values(EVOLUTIONS).map(recipe => recipe.id)]) {
+  for (const id of [...WEAPON_IDS, ...BUFF_IDS, ...STAT_IDS, 'repair', 'credits', ...Object.values(EVOLUTIONS).map(recipe => recipe.id)]) {
     for (const lang of ['en', 'ko']) {
       assert.ok(strings[lang][`item.${id}.title`], id);
       assert.ok(strings[lang][`item.${id}.copy`], id);
     }
   }
-  assert.deepEqual(CHESTS.map(chest => [chest.second, chest.kind]), [[100, 'supply'], [205, 'evolution'], [310, 'supply'], [400, 'evolution']]);
+  assert.deepEqual(CHESTS.map(chest => [chest.second, chest.kind]), [[90, 'supply'], [180, 'evolution'], [330, 'supply'], [390, 'evolution']]);
   assert.deepEqual(BILLS.map(bill => [bill.second, bill.duration]), [[60, 40], [150, 30], [255, 30], [345, 30], [450, 20]]);
 });
 
@@ -31,6 +31,7 @@ test('run starts with one weapon and 3+3 slots; time and rank gates unlock separ
   const run = createProgression(55);
   assert.deepEqual(run.weaponLevels, { twin: 1 });
   assert.deepEqual(run.buffLevels, {});
+  assert.deepEqual(runStats(run), { atk: 1, def: 0, aspd: 1, spd: 1, maxHullBonus: 0 });
   assert.deepEqual([run.weaponSlots, run.buffSlots], [3, 3]);
   updateRunSlots(run, 4 * 60 * 60 - 1, false, 2);
   assert.deepEqual([run.weaponSlots, run.buffSlots], [3, 3]);
@@ -43,11 +44,8 @@ test('run starts with one weapon and 3+3 slots; time and rank gates unlock separ
   assert.deepEqual([run.weaponSlots, run.buffSlots], [4, 4], 'unlocked slots stay unlocked');
 });
 
-test('the XP curve has no short-sortie cap and places 26 to 28 upgrades near the design XP budget', () => {
-  const xpFor = n => Array.from({ length: n }, (_, i) => runXpCost(i + 1)).reduce((sum, cost) => sum + cost, 0);
-  assert.deepEqual([1, 10, 20, 27].map(runXpCost), [16, 38, 62, 79]);
-  assert.ok(xpFor(26) <= 1233 && xpFor(27) > 1233);
-  assert.ok(xpFor(28) <= 1233 * 1.15 && xpFor(29) > 1233 * 1.15);
+test('the opening XP curve holds through level 14 and then grows by 7 extra XP per level', () => {
+  assert.deepEqual([1, 10, 14, 15, 20, 27].map(runXpCost), [16, 38, 48, 57, 104, 170]);
 });
 
 test('three unique cards, at least one weapon on the first deal, and one legal pick per deal', () => {
@@ -66,12 +64,40 @@ test('three unique cards, at least one weapon on the first deal, and one legal p
   assert.equal(applyRunPick(run, twin.id), null);
 });
 
+test('middle-run drafts mix the four categories while remaining seeded and allowing a repeated category', () => {
+  const seen = new Set();
+  let repeated = false;
+  const deal = seed => {
+    const run = createProgression(seed, fullPool);
+    run.draftsResolved = 3;
+    return openRunDraft(run);
+  };
+  for (let seed = 1; seed <= 60; seed++) {
+    const cards = deal(seed);
+    assert.deepEqual(cards, deal(seed));
+    assert.equal(new Set(cards.map(card => card.id)).size, 3);
+    const categories = new Set(cards.map(card => card.category));
+    assert.ok(categories.size >= 2);
+    repeated ||= categories.size === 2;
+    for (const card of cards) {
+      seen.add(card.category);
+      if (card.category === 'new-weapon') assert.ok(WEAPON_IDS.includes(card.id) && card.currentLevel === 0);
+      if (card.category === 'weapon-upgrade') assert.equal(card.id, 'twin');
+      if (card.category === 'buff') assert.ok(BUFF_IDS.includes(card.id));
+      if (card.category === 'stat') assert.ok(STAT_IDS.includes(card.id) && card.variant === 'normal');
+    }
+  }
+  assert.equal(repeated, true);
+  assert.deepEqual(seen, new Set(['new-weapon', 'weapon-upgrade', 'stat', 'buff']));
+});
+
 test('full slots offer upgrades only for owned gear and flag the missing half of a recipe', () => {
   const run = createProgression(116, fullPool);
   run.weaponLevels = { twin: 1, pods: 7, seeker: 7 };
   run.buffLevels = { 'hull-plating': 3, 'magnet-core': 3, 'fire-control': 3 };
   const cards = openRunDraft(run);
-  assert.deepEqual(cards.map(card => card.id).sort(), ['damage', 'repair', 'twin']);
+  assert.equal(cards.find(card => card.id === 'twin').category, 'weapon-upgrade');
+  assert.equal(cards.filter(card => card.category === 'stat').length, 2);
   const pairing = createProgression(1, { weapons: ['twin', 'pods'], buffs: ['overdrive-coil'] });
   const pairCards = openRunDraft(pairing);
   assert.equal(modal(pairCards, card => card.id === 'overdrive-coil').pairHint, true);
@@ -127,27 +153,34 @@ test('banishing an owned weapon upgrade keeps its valid paired buff in the draft
   }
 });
 
-test('sealed pool falls back to all three legal overflow choices at max damage', () => {
-  const run = createProgression(22, { weapons: ['twin'], buffs: [] });
-  run.weaponLevels.twin = 7;
-  for (let i = 0; i < DRAFT_RULES.maxDamageUpgrades; i++) {
-    assert.deepEqual(openRunDraft(run).map(card => card.id), ['repair', 'damage', 'credits']);
-    assert.ok(applyRunPick(run, 'damage'));
+test('capped stats leave the pool, and supplies fill only the gaps after legal gear and stats', () => {
+  const maxed = { 'stat-atk': 15, 'stat-def': 10, 'stat-aspd': 11, 'stat-spd': 6 };
+  for (const id of Object.keys(maxed)) {
+    const run = createProgression(22, { weapons: ['twin'], buffs: [] });
+    run.weaponLevels.twin = 7;
+    run.statLevels = { ...maxed, [id]: maxed[id] - 1 };
+    const offered = openRunDraft(run);
+    assert.deepEqual(new Set(offered.map(card => card.id)), new Set([id, 'stat-hp', 'credits']));
+    const pick = applyRunPick(run, id);
+    assert.equal(pick.nextLevel, STAT_UPGRADES[id].maxLevel);
+    assert.equal(run.statLevels[id], STAT_UPGRADES[id].maxLevel);
+    assert.deepEqual(runStats(run), { atk: 2.2, def: 10, aspd: 0.35, spd: 1.3599999999999999, maxHullBonus: 0 });
+    assert.deepEqual(new Set(openRunDraft(run).map(card => card.id)), new Set(['stat-hp', 'repair', 'credits']));
+    assert.ok(applyRunPick(run, 'stat-hp'));
+    assert.equal(runStats(run).maxHullBonus, 15);
+    assert.ok(openRunDraft(run).some(card => card.id === 'stat-hp'));
+    assert.ok(applyRunPick(run, 'credits'));
+    assert.equal(run.credits, DRAFT_RULES.creditReward);
   }
-  assert.equal(run.damageUpgrades, 3);
-  assert.deepEqual(openRunDraft(run).map(card => card.id).sort(), ['credits', 'damage', 'repair']);
-  assert.ok(applyRunPick(run, 'damage'));
-  assert.equal(run.damageUpgrades, 3);
-  assert.ok(run.credits > 0, 'the capped option remains useful');
 });
 
-test('rarity is seeded, changes the upgrade, never exceeds cap and hides risk at one hull', () => {
+test('rarity is seeded, changes the gear upgrade, honors caps, and hides disallowed risk', () => {
   const variants = new Set();
   for (let seed = 0; seed < 60; seed++) {
     const run = createProgression(seed, fullPool);
     for (const card of openRunDraft(run)) {
       variants.add(card.variant);
-      assert.ok(card.nextLevel <= card.maxLevel);
+      if (card.maxLevel) assert.ok(card.nextLevel <= card.maxLevel);
       if (card.variant !== 'normal') assert.equal(card.nextLevel, card.currentLevel + 2);
     }
     assert.ok(openRunDraft(createProgression(seed, fullPool), false).every(card => card.variant !== 'risky'));
@@ -160,7 +193,7 @@ test('reroll and unlocked banish/skip consume only their own capped charges', ()
   openRunDraft(run);
   assert.equal(rerollRunDraft(run), true);
   assert.equal(rerollRunDraft(run), false);
-  const id = modal(run.cards, card => WEAPON_IDS.includes(card.id) && card.id !== 'twin').id;
+  const id = modal(run.cards, card => WEAPON_IDS.includes(card.id)).id;
   assert.equal(banishRunCard(run, id), true);
   assert.ok(run.banished.includes(id));
   assert.ok(!run.cards.some(card => card.id === id));

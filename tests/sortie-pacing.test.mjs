@@ -8,14 +8,14 @@ import { noteSortieKill } from '../src/sortie-pacing.ts';
 
 const start = options => createStage({ ...parseStageOptions('?mode=survivors&t=0&seed=42'), ...options });
 
-test('repair-only boundaries preserve the existing repair amount without a rest announcement', () => {
+test('repair-only boundaries heal 15 hull without a rest announcement', () => {
   const state = start();
-  assert.equal(state.hull, 10);
+  assert.equal(state.hull, 100);
   for (const seconds of [105, 225, 345, 465]) {
     state.tick = seconds * 60 - 1;
-    state.hull = 8;
+    state.hull = 74;
     for (let i = 0; i < 3; i++) stepStage(state);
-    assert.equal(state.hull, 10);
+    assert.equal(state.hull, 89);
     assert.notEqual(state.phaseNotice?.kind, 'lull');
   }
 });
@@ -24,14 +24,14 @@ test('repair-only boundaries are idempotent when the same tick is processed agai
   const state = start();
   for (const seconds of [105, 225, 345, 465]) {
     state.tick = seconds * 60;
-    state.hull = 8;
+    state.hull = 98;
     state.phaseNotice = null;
     advancePhasePacing(state);
-    assert.equal(state.hull, 10);
+    assert.equal(state.hull, 100);
     assert.equal(state.phaseNotice, null);
-    state.hull = 8;
+    state.hull = 98;
     advancePhasePacing(state);
-    assert.equal(state.hull, 8);
+    assert.equal(state.hull, 98);
   }
 });
 
@@ -60,7 +60,7 @@ test('a daily launch uses fixed starter pools, four slots and base hull at a det
   profile.upgrades.hull = 3;
   profile.metrics.orbs = 200;
   const state = start({ profile, daily: true, heat: 5, seed: dailySeed('2026-11-20') });
-  assert.equal(state.hull, 10);
+  assert.equal(state.hull, 100);
   assert.equal(state.heat, 0);
   assert.deepEqual([state.run.weaponSlots, state.run.buffSlots], [4, 4]);
   assert.deepEqual(state.run.weapons, STARTER_WEAPONS);
@@ -71,6 +71,13 @@ test('a daily launch uses fixed starter pools, four slots and base hull at a det
   assert.equal(state.summary.seconds, 600);
   assert.equal(state.summary.credits, 0);
   assert.deepEqual(state.profile, profile);
+});
+
+test('Hangar reinforcement adds 10 hull per purchased level at launch', () => {
+  const profile = createProfile();
+  profile.upgrades.hull = 3;
+  const state = start({ profile });
+  assert.deepEqual([state.hull, state.maxHull], [130, 130]);
 });
 
 test('height unlocks use a rolling five-second kill spread and cumulative 15m vertical kills', () => {

@@ -13,7 +13,7 @@ import { World } from '../src/world.ts';
 // Survivors seed-1 covers minute waves, minibosses, Ace reengagement and timed pickups on production terrain.
 const terminalHashes = {
   legacy: '1ba96a2d9956f3bcb8c10a6ccf51a4db02e523d41d6132b8fa2f4658a12942d5',
-  survivors: '7f0323b82f278d41e192081bc95e06b6a17fc5a467eadc95e91d422d58dddb04',
+  survivors: '6d775b029a67b03d2c640baeda7d690940a10941c1b170d6b1418d880d16c1e3',
 };
 const world = new World();
 const ground = (x, z) => world.height(x, z);

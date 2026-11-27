@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WEAPONS } from '../src/data/items.ts';
 import { scaleTravel } from '../src/data/speed.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { makeEnemy } from '../src/stage-enemies.ts';
 import { advanceFlares } from '../src/stage-combat.ts';
 import { World } from '../src/world.ts';
+
+const flareDamage = WEAPONS.phoenix.tuning.damage;
 
 const empty = (level = 1) => {
   const state = createStage(parseStageOptions('?fixture=flare'));
@@ -64,16 +67,18 @@ test('a same-band Hound aft burns and takes damage over time while the contacts 
   const target = contact(state, 21, 1, 'hound');
   const above = contact(state, 21, 2, 'hound');
   const ahead = contact(state, -24, 1, 'hound');
+  const initialHp = target.hp;
   run(state, 1);
   for (let i = 0; i < 25 && !state.flareHit; i++) run(state, 1);
   assert.ok(state.flareHit?.until > state.tick);
   assert.ok(target.burnUntil > state.tick);
-  assert.ok(0 < target.hp && target.hp < 3);
-  assert.equal(above.hp, 3);
-  assert.equal(ahead.hp, 3);
-  const healthOnIgnition = target.hp;
-  run(state, 28);
-  assert.ok(target.hp < healthOnIgnition);
+  assert.equal(target.hp, initialHp - flareDamage);
+  assert.equal(above.hp, initialHp);
+  assert.equal(ahead.hp, initialHp);
+  run(state, 26);
+  assert.equal(target.hp, initialHp - flareDamage);
+  run(state, 1);
+  assert.equal(target.hp, initialHp - flareDamage * 2);
   assert.equal(above.burnUntil, undefined);
   assert.equal(ahead.burnUntil, undefined);
 });
@@ -85,17 +90,20 @@ test('the Ace burns at a slower damage cadence after a rear flare hit', () => {
   ace.yaw = 0;
   const { x, z, alt } = ace;
   Object.assign(state.player, { x, z: z + scaleTravel(21), altitude: alt });
-  state.twinAt = state.podsAt = Infinity;
+  state.twinAt = state.podsAt = state.strafeAt = Infinity;
   run(state, 1);
   for (let i = 0; i < 25 && !ace.burnUntil; i++) run(state, 1);
   assert.ok(ace.burnUntil > state.tick);
-  assert.ok(ace.hp < ace.maxHp);
+  assert.equal(ace.hp, ace.maxHp - flareDamage);
   state.flares.length = 0;
   const healthOnIgnition = ace.hp;
-  run(state, 30);
+  run(state, 53);
   assert.equal(ace.hp, healthOnIgnition);
-  run(state, 65);
-  assert.equal(ace.hp, healthOnIgnition - 1);
+  run(state, 1);
+  assert.equal(ace.hp, healthOnIgnition - flareDamage);
+  run(state, 54);
+  assert.equal(ace.hp, healthOnIgnition - flareDamage);
+  assert.equal(ace.burnUntil, undefined);
 });
 
 test('flares can fire during the scripted half-loop', () => {

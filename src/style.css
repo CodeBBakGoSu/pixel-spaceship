@@ -51,8 +51,6 @@
 .scorebox { text-align: right; line-height: 1.2; }
 .scorebox span, .scorebox small { display: block; font-size: 12px; color: #f5d77c; }
 .scorebox strong { display: block; font-size: 14px; letter-spacing: .05em; }
-.scorebox .bill-count:not([hidden]) { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; }
-.scorebox .bill-count[hidden] { display: none; }
 
 .audio-toggle:not([hidden]) {
   position: absolute;
@@ -90,28 +88,6 @@
 .audio-volume { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #c4deea; }
 .audio-volume input { width: 82px; accent-color: #f5c06f; cursor: pointer; }
 .phone-layout .audio-volume input { min-height: 44px; }
-
-.sortie-strip {
-  position: absolute;
-  left: var(--sortie-strip-x);
-  top: var(--sortie-strip-y);
-  width: var(--sortie-strip-w);
-  pointer-events: none;
-}
-.sortie-clock {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  margin: 0 0 3px;
-  padding: 4px 5px;
-  border-left: 2px solid #85d8d7;
-  background: #101c2bee;
-  color: #d4eef0;
-  font: 10px/1.1 var(--game-font);
-}
-.sortie-clock time { color: #f5d495; white-space: nowrap; }
-.phone-layout .sortie-clock { font-size: 9px; }
 
 .radio {
   position: absolute;
@@ -480,7 +456,7 @@
 button:focus-visible { outline: 2px solid #bceff0; outline-offset: 2px; }
 
 .menu-open :is(.objective, .flight-message, .maneuver-cue, .reversal-cue, .view-tag, .scene-cue, .rear-bomb-marker, .rear-danger-cue, .rear-view-cue, .help),
-.guide-open :is(.hud, .sortie-strip, .boss-hud, .radio, #nav-radar, #arena-map, .alt-ruler) {
+.guide-open :is(.hud, .boss-hud, .radio, #nav-radar, #arena-map, .alt-ruler) {
   visibility: hidden;
 }
 
@@ -648,7 +624,7 @@ button:focus-visible { outline: 2px solid #bceff0; outline-offset: 2px; }
 .draft-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .draft-actions button { padding: 7px 12px; background: #152427; color: #dff8e4; border: 1px solid #6c918a; font: inherit; cursor: pointer; }
 .draft-actions button[aria-pressed="true"] { background: #33483c; border-color: #f5c06f; }
-.draft-actions button:disabled { opacity: 0.45; cursor: default; }
+.draft-actions button:disabled, .draft-options button:disabled { opacity: 0.45; cursor: default; }
 .chest-card { width: min(600px, calc(100% - 30px)); max-height: 84dvh; overflow-y: auto; }
 .chest-card h2 { display: flex; align-items: center; gap: 10px; margin: 9px 0; color: #f5c06f; }
 .chest-card h2 img { flex: none; }

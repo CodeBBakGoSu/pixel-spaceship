@@ -2,7 +2,6 @@ import { ACE, ACE_PHASES } from './data/ace.ts';
 import { WEAPONS } from './data/items.ts';
 import { adjacentBand, bandAltitude, bandDistance, fixedBand, playerBand, SKIM, SKIM_BAND, type FlightBand } from './bands.ts';
 import { HEAT_TIERS } from './data/meta.ts';
-import { SURVIVOR_BALANCE } from './data/run-balance.ts';
 import { ROLLS } from './data/roll.ts';
 import { WORLD_SITES, WORLD_TERRAIN } from './data/world.ts';
 import { ENEMY_KINDS } from './enemy-kinds.ts';
@@ -10,7 +9,6 @@ import { advanceBank, advanceBankDrive, advanceBankDrop, bankThrustFactor, bankY
 import { flightCeiling } from './maneuvers.ts';
 import { planFlyIn, sampleFlyIn } from './fly-in.ts';
 import type { CombatEvents } from './hostile-events.ts';
-import { DIRECTOR_CLEAR_TICK } from './phase-director.ts';
 import { findRally } from './reach.ts';
 import { rollAltitude, rollLateralStep } from './roll.ts';
 import { enemyLimit } from './spawn-director.ts';
@@ -30,9 +28,21 @@ function flightAltitude(band: FlightBand, floor: number): number {
 }
 
 function aceFireTicks(state: StageState, tuning: (typeof ACE_PHASES)[keyof typeof ACE_PHASES]): number {
-  const heatScale = state.run ? HEAT_TIERS[state.heat].shotIntervalScale : 1;
-  const balanceScale = state.run ? SURVIVOR_BALANCE.aceFireIntervalScale : 1;
-  return Math.max(1, Math.round(tuning.fireTicks * heatScale * balanceScale));
+  if (!state.run) return tuning.fireTicks;
+  return Math.max(1, Math.round(tuning.fireTicks * ACE.survivors.fireIntervalScale * HEAT_TIERS[state.heat].shotIntervalScale));
+}
+
+function aceAimPoint(state: StageState, ace: Ace, kind: 'gun' | 'missile'): Position {
+  const { player } = state;
+  // A tell starts before the salvo, so its horizontal aim includes the warning interval.
+  const lead = ACE.attack.leadSeconds + (state.run ? ACE[kind].warningTicks / TICKS_PER_SECOND : 0);
+  return { x: player.x + (player.vx ?? 0) * lead, z: player.z + (player.vz ?? 0) * lead, alt: ace.alt };
+}
+
+export function aceHull(state: Pick<StageState, 'run' | 'heat'>): number {
+  if (!state.run) return ACE.hull.legacy;
+  const armor = HEAT_TIERS[state.heat].extraAceArmor ? ACE.hull.heatArmorScale : 1;
+  return Math.round(ACE.hull.survivors * armor);
 }
 
 export function makeAce(state: StageState, x: number, z: number, ground?: Ground): Ace {
@@ -40,9 +50,7 @@ export function makeAce(state: StageState, x: number, z: number, ground?: Ground
   const side = random(rng) < 0.5 ? -1 : 1;
   const band = playerBand(state.player);
   const alt = flightAltitude(band, ground?.(x, z) ?? WORLD_TERRAIN.seaLevel);
-  const armor = state.run && HEAT_TIERS[state.heat].extraAceArmor ? ACE.hull.heatArmorScale : 1;
-  const balance = state.run ? SURVIVOR_BALANCE.aceHullScale : 1;
-  const hp = Math.round((state.run ? ACE.hull.survivors : ACE.hull.legacy) * armor * balance);
+  const hp = aceHull(state);
   return {
     id: ++state.nextId, kind: 'ace', x, z, alt, yaw: Math.atan2(state.player.x - x, state.player.z - z),
     vx: 0, vz: 0, bank: 0, bankDrive: 0, bankDrop: 0, pitch: 0, hp, maxHp: hp, hits: 0, hitUntil: 0,
@@ -115,7 +123,7 @@ function updatePhase(state: StageState, ace: Ace, ground: Ground, events?: Comba
   const health = ace.hp / ace.maxHp;
   const phase = health <= ACE.phaseHealth.desperate ? 3 : health <= ACE.phaseHealth.cover ? 2 : 1;
   if (phase === ace.phase) return;
-  if (ace.phase === 1 && phase >= 2 && state.run && state.tick < DIRECTOR_CLEAR_TICK) callCover(state, ace, ground, events, observe);
+  if (ace.phase === 1 && phase >= 2 && state.run) callCover(state, ace, ground, events, observe);
   ace.phase = phase;
   const tuning = ACE_PHASES[phase];
   ace.bandAt = Math.min(ace.bandAt, state.tick + ACE.flight.bandStepDelay);
@@ -405,9 +413,7 @@ function updateTell(state: StageState, ace: Ace, events?: CombatEvents,
     || !inBand(ace.alt, p.altitude, ACE.attack.bandWindow)) return;
   const nextAttack = ace.attacks + 1;
   const kind = nextAttack % tuning.missileEvery === 0 ? 'missile' : 'gun';
-  const lead = ACE.attack.leadSeconds;
-  const target = { x: p.x + (p.vx ?? 0) * lead, z: p.z + (p.vz ?? 0) * lead, alt: ace.alt };
-  if (setAceTell(state, ace, kind, target, events, spendThreat)) ace.attacks = nextAttack;
+  if (setAceTell(state, ace, kind, aceAimPoint(state, ace, kind), events, spendThreat)) ace.attacks = nextAttack;
 }
 
 export function beginAceDefeat(state: StageState, ace: Ace, events?: CombatEvents): void {
@@ -455,12 +461,7 @@ export function advanceAce(state: StageState, ground: Ground, events?: CombatEve
     ace.attackAt = state.tick + ACE.attack.startDelay;
     if (state.run) {
       ace.reengagement ??= { phase: 'evade', startedAt: state.tick, side: ace.side };
-      const target = {
-        x: state.player.x + (state.player.vx ?? 0) * ACE.attack.leadSeconds,
-        z: state.player.z + (state.player.vz ?? 0) * ACE.attack.leadSeconds,
-        alt: ace.alt,
-      };
-      setAceTell(state, ace, 'gun', target, events, spendThreat);
+      setAceTell(state, ace, 'gun', aceAimPoint(state, ace, 'gun'), events, spendThreat);
     }
   }
   updatePhase(state, ace, ground, events, observe);

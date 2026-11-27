@@ -27,6 +27,9 @@ test('baseline fixtures preserve one Lv4 weapon, 900 ticks and deterministic mat
   assert.equal(baseline.fixtures.length, 31);
   assert.ok(baseline.fixtures.every(fixture => fixture.ticksRun === BASELINE_TICKS && fixture.durationSeconds === 15));
   assert.ok(baseline.fixtures.every(fixture => fixture.weaponLevel === 4));
+  const targetHull = { gnat: 10, patrol: 25, ace: 12_000 };
+  assert.deepEqual(baseline.conditions.conditions.targetHull, targetHull);
+  assert.ok(baseline.fixtures.every(fixture => fixture.targetAudit.every(target => target.initialHp === targetHull[target.kind])));
   assert.ok(baseline.fixtures.every(fixture => Number.isSafeInteger(fixture.emittedProjectileCount)
     && Object.values(fixture.emittedProjectilesByWeapon).reduce((sum, count) => sum + count, 0) === fixture.emittedProjectileCount));
   assert.ok(baseline.fixtures.every(fixture => fixture.saturation.completeClear
@@ -44,7 +47,9 @@ test('baseline fixtures preserve one Lv4 weapon, 900 ticks and deterministic mat
   assert.equal(new Set(rolePairs.map(fixture => fixture.pairGroup)).size, 7);
   const aceFixtures = baseline.fixtures.filter(fixture => fixture.kind === 'vulnerable-ready-locked-ace');
   assert.equal(aceFixtures.length, 9);
-  assert.ok(aceFixtures.every(fixture => fixture.ace.lockReadyTicks === BASELINE_TICKS && !fixture.ace.depleted));
+  assert.ok(aceFixtures.every(fixture => fixture.ace.lockReadyTicks === BASELINE_TICKS));
+  const allAceMeasurements = baseline.fixtures.filter(fixture => fixture.ace);
+  assert.ok(allAceMeasurements.every(fixture => fixture.ace.finalHp > 0 && !fixture.ace.depleted));
   assert.ok(aceFixtures.every(fixture => fixture.ace.successfulHitCount === fixture.targetAudit[0].successfulHitCount
     && fixture.ace.actualCappedHpReduction === fixture.targetAudit[0].actualDamage));
   assert.ok(aceFixtures.some(fixture => fixture.ace.successfulHitCount > 0));

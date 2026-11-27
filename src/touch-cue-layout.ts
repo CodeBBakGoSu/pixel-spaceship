@@ -12,7 +12,7 @@ export const AEGIS_CUE_SIZE_OPTIONS: readonly CueSize[] = Object.freeze(
 export const TOUCH_THREAT_CUE_SIZE: CueSize = Object.freeze({ width: 48, height: 40 });
 
 type TouchLayout = Pick<PhoneLayout,
-  'controls' | 'playfield' | 'dashboard' | 'pause' | 'audio' | 'stick' | 'stickLabel' | 'loop' | 'roll' | 'boost' | 'view'>;
+  'controls' | 'playfield' | 'dashboard' | 'survivor' | 'pause' | 'audio' | 'stick' | 'stickLabel' | 'loop' | 'roll' | 'boost' | 'view'>;
 
 const TOUCH_TARGETS = ['pause', 'audio', 'stick', 'stickLabel', 'loop', 'roll', 'boost', 'view'] as const;
 
@@ -31,6 +31,7 @@ export function findTouchCueRect(layout: TouchLayout, size: CueSize, gap = 1, re
   const { controls } = layout;
   if (![size.width, size.height, gap].every(Number.isFinite) || size.width <= 0 || size.height <= 0 || gap < 0) return null;
   const targets = [...TOUCH_TARGETS.map(key => layout[key]), ...(layout.dashboard ? [layout.dashboard] : []), ...reserved];
+  if (layout.survivor) targets.push(layout.survivor.combat);
   const xCandidates = edgeCandidates(controls.x, controls.width, size.width, targets, 'x', gap);
   const yCandidates = edgeCandidates(controls.y, controls.height, size.height, targets, 'y', gap);
 
@@ -111,10 +112,10 @@ export function screenPointObscured(point: ProjectedScreenPoint, viewport: { wid
     && point.y >= rect.y && point.y <= rect.y + rect.height);
 }
 
-export function touchControlOcclusionRect(layout: Pick<PhoneLayout, 'controls'>,
+export function touchControlOcclusionRect(layout: Pick<PhoneLayout, 'controls' | 'survivor'>,
   viewport: { width: number; height: number }): Rect {
   if (![layout.controls.y, viewport.width, viewport.height].every(Number.isFinite)) return { x: 0, y: 0, width: 0, height: 0 };
-  const y = Math.max(0, Math.min(viewport.height, layout.controls.y));
+  const y = Math.max(0, Math.min(viewport.height, layout.controls.y, layout.survivor?.combat.y ?? Infinity));
   return { x: 0, y, width: Math.max(0, viewport.width), height: Math.max(0, viewport.height - y) };
 }
 

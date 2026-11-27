@@ -37,18 +37,22 @@ test('seed 4 full-step Crosswing paths intersect and recover only after both exi
   const world = new World();
   const ground = (x, z) => world.height(x, z);
   const state = createStage(parseStageOptions('?autoplay=1&mode=survivors&seed=4'), ground);
-  for (const weapon of Object.keys(state.run.weaponLevels)) state.run.weaponLevels[weapon] = 0;
-  let actualSpawnTick, tellTick, recoveryTick, ids, crossingPoint;
+  let actualSpawnTick, tellTick, recoveryTick, ids, crossingPoint, weaponsDisabled = false;
   const traces = new Map();
   const finishes = new Map();
 
-  for (let frame = 0; frame < 151 * TICKS_PER_SECOND && recoveryTick === undefined; frame++) {
+  while (state.tick < 151 * TICKS_PER_SECOND && recoveryTick === undefined
+    && ['playing', 'draft', 'chest'].includes(state.phase)) {
+    if (!weaponsDisabled && state.tick >= 139 * TICKS_PER_SECOND && state.phase === 'playing') {
+      // Opening combat frees regular slots for the introduction. Keep the pair alive for the path trace.
+      state.run.weaponLevels = {};
+      state.shots.length = 0;
+      weaponsDisabled = true;
+    }
     const before = new Map(state.enemies.filter(enemy => enemy.kind === 'crosswing').map(enemy => [enemy.id, {
       position: { x: enemy.x, z: enemy.z }, crossed: enemy.crosswing?.crossed ?? false,
     }]));
-    const input = autopilotInput(state, 'full', ground);
-    input.fire = false;
-    stepStage(state, input, ground);
+    stepStage(state, autopilotInput(state, 'full', ground), ground);
     const pair = state.enemies.filter(enemy => enemy.kind === 'crosswing');
     if (pair.length === 2) actualSpawnTick ??= state.tick;
     if (!ids && pair.length === 2 && pair.every(enemy => enemy.crosswing?.phase === 'warning')) {

@@ -5,13 +5,12 @@ import { scaleTravel } from './speed.ts';
 
 export const PHASE_SECONDS = 120;
 export const MINUTE_SECONDS = 60;
-export const LULL_SECONDS = 15;
 export const RUN_BOSS_SECONDS = 4 * PHASE_SECONDS;
 export const RUN_END_SECONDS = RUN_BOSS_SECONDS + PHASE_SECONDS;
 export const SWARM_CAPS = { mobile: 120, desktop: 200 } as const;
 export const GNAT = {
   hp: 1, xp: 1, speed: scaleTravel(32), lifeSeconds: 12, range: scaleTravel(134), clearance: 22, spacing: scaleTravel(11),
-  armored: { hp: 3, xp: 3 }, sting: { contactDamage: 1 },
+  armored: { hp: 3, survivorHp: 30, xp: 3 }, sting: { contactDamage: 1, survivorContactDamage: 10 },
 } as const;
 
 export type GnatVariant = 'armored' | 'sting';
@@ -98,59 +97,59 @@ export const PHASES: readonly RunPhase[] = [
     formations: ['vee', 'line'], bands: [1, 1, 0, 2], splitBands: false,
   },
   {
-    id: 'skirmish', starts: 2 * MINUTE_SECONDS, ends: 3 * MINUTE_SECONDS, lull: 0, hpScale: 1.12,
+    id: 'skirmish', starts: 2 * MINUTE_SECONDS, ends: 3 * MINUTE_SECONDS, lull: 0, hpScale: 1.6,
     regularCap: 16, regularPerMinute: 16, enemies: elites(skirmish, 0.02), eliteShare: 0.02, gnatFloor: 44, gnatFloorMobile: 37,
     gnatShare: { armored: 0, sting: 0.10 },
     gnatsPerMinute: 160, gnatsPerMinuteMobile: 160, gnatStart: 0, packSize: 18,
     formations: ['ring', 'line'], bands: [0, 1, 2], splitBands: false,
   },
   {
-    id: 'skirmish', starts: 3 * MINUTE_SECONDS, ends: 4 * MINUTE_SECONDS, lull: 0, hpScale: 1.12,
-    regularCap: 16, regularPerMinute: 16, enemies: elites(skirmish, 0.03), eliteShare: 0.03, gnatFloor: 44, gnatFloorMobile: 37,
+    id: 'skirmish', starts: 3 * MINUTE_SECONDS, ends: 4 * MINUTE_SECONDS, lull: 0, hpScale: 1.6,
+    regularCap: 16, regularPerMinute: 16, enemies: elites(skirmish, 0.03), eliteShare: 0.03, gnatFloor: 55, gnatFloorMobile: 47,
     gnatShare: { armored: 0, sting: 0.10 },
-    gnatsPerMinute: 160, gnatsPerMinuteMobile: 160, gnatStart: 0, packSize: 18,
+    gnatsPerMinute: 190, gnatsPerMinuteMobile: 190, gnatStart: 0, packSize: 18,
     formations: ['ring', 'line'], bands: [0, 1, 2], splitBands: false,
   },
   {
-    id: 'siege', starts: 4 * MINUTE_SECONDS, ends: 5 * MINUTE_SECONDS, lull: 0, hpScale: 1.12 ** 2,
+    id: 'siege', starts: 4 * MINUTE_SECONDS, ends: 5 * MINUTE_SECONDS, lull: 0, hpScale: 2.4,
     regularCap: 26, regularPerMinute: 19, enemies: elites(siege, 0.04), eliteShare: 0.04, gnatFloor: 90, gnatFloorMobile: 72,
     gnatShare: { armored: 0.15, sting: 0.10 },
     gnatsPerMinute: 320, gnatsPerMinuteMobile: 320, gnatStart: 0, packSize: 28,
     formations: ['line', 'vee', 'ring', 'encircle'], bands: [0, 1, 2], splitBands: true,
   },
   {
-    id: 'siege', starts: 5 * MINUTE_SECONDS, ends: 6 * MINUTE_SECONDS, lull: 0, hpScale: 1.12 ** 2,
+    id: 'siege', starts: 5 * MINUTE_SECONDS, ends: 6 * MINUTE_SECONDS, lull: 0, hpScale: 2.4,
     regularCap: 26, regularPerMinute: 19, enemies: elites(siege, 0.05), eliteShare: 0.05, gnatFloor: 90, gnatFloorMobile: 72,
     gnatShare: { armored: 0.15, sting: 0.10 },
     gnatsPerMinute: 320, gnatsPerMinuteMobile: 320, gnatStart: 0, packSize: 28,
     formations: ['line', 'vee', 'ring', 'encircle'], bands: [0, 1, 2], splitBands: true,
   },
   {
-    id: 'storm', starts: 6 * MINUTE_SECONDS, ends: 7 * MINUTE_SECONDS, lull: 0, hpScale: 1.12 ** 3,
+    id: 'storm', starts: 6 * MINUTE_SECONDS, ends: 7 * MINUTE_SECONDS, lull: 0, hpScale: 3.6,
     regularCap: 30, regularPerMinute: 23, enemies: elites(storm, 0.06), eliteShare: 0.06, gnatFloor: 130, gnatFloorMobile: 92,
     gnatShare: { armored: 0.25, sting: 0.15 },
     gnatsPerMinute: 480, gnatsPerMinuteMobile: 480, gnatStart: 0, packSize: 36,
     formations: ['ring', 'vee', 'line', 'encircle'], bands: [0, 1, 2], splitBands: true,
   },
   {
-    id: 'storm', starts: 7 * MINUTE_SECONDS, ends: 8 * MINUTE_SECONDS, lull: 0, hpScale: 1.12 ** 3,
+    id: 'storm', starts: 7 * MINUTE_SECONDS, ends: 8 * MINUTE_SECONDS, lull: 0, hpScale: 3.6,
     regularCap: 30, regularPerMinute: 23, enemies: elites(storm, 0.08), eliteShare: 0.08, gnatFloor: 130, gnatFloorMobile: 92,
     gnatShare: { armored: 0.25, sting: 0.15 },
     gnatsPerMinute: 480, gnatsPerMinuteMobile: 480, gnatStart: 0, packSize: 36,
     formations: ['ring', 'vee', 'line', 'encircle'], bands: [0, 1, 2], splitBands: true,
   },
   {
-    id: 'ace', starts: RUN_BOSS_SECONDS, ends: 9 * MINUTE_SECONDS, lull: 0, hpScale: 1.12 ** 3,
-    regularCap: 34, regularPerMinute: 0, enemies: [], eliteShare: 0, gnatFloor: 0, gnatFloorMobile: 0,
+    id: 'ace', starts: RUN_BOSS_SECONDS, ends: 9 * MINUTE_SECONDS, lull: 0, hpScale: 3.6,
+    regularCap: 12, regularPerMinute: 6, enemies: [patrol, skimmer, interceptor], eliteShare: 0, gnatFloor: 18, gnatFloorMobile: 13,
     gnatShare: { armored: 0.25, sting: 0.20 },
-    gnatsPerMinute: 0, gnatsPerMinuteMobile: 0, gnatStart: 0, packSize: 0,
+    gnatsPerMinute: 60, gnatsPerMinuteMobile: 50, gnatStart: 0, packSize: 10,
     formations: ['vee', 'ring', 'encircle'], bands: [0, 1, 2], splitBands: true,
   },
   {
-    id: 'ace', starts: 9 * MINUTE_SECONDS, ends: RUN_END_SECONDS, lull: 0, hpScale: 1.12 ** 3,
-    regularCap: 34, regularPerMinute: 0, enemies: [], eliteShare: 0, gnatFloor: 0, gnatFloorMobile: 0,
+    id: 'ace', starts: 9 * MINUTE_SECONDS, ends: RUN_END_SECONDS, lull: 0, hpScale: 3.6,
+    regularCap: 12, regularPerMinute: 6, enemies: [patrol, skimmer, interceptor], eliteShare: 0, gnatFloor: 18, gnatFloorMobile: 13,
     gnatShare: { armored: 0.25, sting: 0.20 },
-    gnatsPerMinute: 0, gnatsPerMinuteMobile: 0, gnatStart: 0, packSize: 0,
+    gnatsPerMinute: 60, gnatsPerMinuteMobile: 50, gnatStart: 0, packSize: 10,
     formations: ['vee', 'ring', 'encircle'], bands: [0, 1, 2], splitBands: true,
   },
 ];

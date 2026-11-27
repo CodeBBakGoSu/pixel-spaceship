@@ -1,5 +1,5 @@
 import type { CacheCue } from './combat-audio.ts';
-import { CHESTS, EVOLUTIONS } from './data/items.ts';
+import { CHESTS, DRAFT_RULES, EVOLUTIONS } from './data/items.ts';
 import { createGearIcon, type GearIconId } from './gear-icons.ts';
 import type { createTranslator } from './i18n.ts';
 import { chestEvolutions } from './stage.ts';
@@ -97,7 +97,8 @@ export function createChestDisplay(root: HTMLElement, pick: (action: StageInput[
         : t(!chest ? 'bill.cache' : presentation === 'evolution' ? 'chest.evolution' : 'chest.supply');
       kicker.hidden = !reward;
       detail.textContent = reward ? reward.length ? '' : t('chest.noUpgrades')
-        : t(candidates.length ? 'chest.pick' : evolving ? 'chest.fallback' : 'chest.supplyCopy');
+        : candidates.length ? t('chest.pick')
+          : evolving ? t('chest.fallback', { level: DRAFT_RULES.maxWeaponLevel }) : t('chest.supplyCopy');
       detail.hidden = !detail.textContent;
       choices.replaceChildren(...candidates.map(weapon => {
         const button = document.createElement('button');

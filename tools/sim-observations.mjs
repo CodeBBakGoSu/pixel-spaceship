@@ -82,6 +82,7 @@ export function summarizeProgressionObservations(runs) {
     firstXpGainSeconds: summarizeMetric(runs, 'firstXpGainSeconds'),
     firstDraftSeconds: summarizeMetric(runs, 'firstDraftSeconds'),
     firstLevelUpSeconds: summarizeMetric(runs, 'firstLevelUpSeconds'),
+    firstEvolutionSeconds: summarizeMetric(runs, 'firstEvolutionSeconds'),
     levelUpsAt60Seconds: summarizeMetric(runs, 'levelUpsAt60Seconds'),
     levelUpsAt600Seconds: summarizeMetric(runs, 'levelUpsAt600Seconds'),
     levelUpTimes: Object.fromEntries([2, 3, 4].map(level => [level,

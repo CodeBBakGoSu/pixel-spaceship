@@ -8,6 +8,10 @@ test('the HUD distinguishes low and critical hull and warns below thirty percent
   assert.deepEqual([10, 4, 3, 2, 1, 0].map(hudHullTone), [
     'normal', 'normal', 'low', 'critical', 'critical', 'critical',
   ]);
+  const run = createStage(parseStageOptions('?mode=survivors')).run;
+  assert.deepEqual([115, 46, 45, 23, 1, 0].map(hull => hudHullTone({ hull, maxHull: 115, run })), [
+    'normal', 'normal', 'low', 'critical', 'critical', 'critical',
+  ]);
   assert.deepEqual([0, 0.299, 0.3, 1].map(hudBoostTone), ['low', 'low', 'normal', 'normal']);
 });
 
@@ -35,14 +39,14 @@ test('Survivors hides fixed altitude-band names while Legacy keeps them', () => 
   assert.equal(altitudeBandHudKey(legacy), 'hud.bandMid');
 });
 
-test('the sortie clock counts elapsed seconds up to the correct mode duration', () => {
+test('elapsed time is capped and phase labels remain on the Legacy HUD', () => {
   const survivors = createStage(parseStageOptions('?mode=survivors'));
   survivors.tick = 19_079;
   assert.equal(hudTimer(survivors), '05:17 / 10:00');
-  assert.equal(createTranslator('en')(hudPhaseKey(survivors)), 'SIEGE');
+  assert.equal(hudPhaseKey(survivors), null);
   survivors.tick = 36_001;
   assert.equal(hudTimer(survivors), '10:00 / 10:00');
-  assert.equal(createTranslator('ko')(hudPhaseKey(survivors)), '에이스 결투');
+  assert.equal(hudPhaseKey(survivors), null);
 
   const legacy = createStage(parseStageOptions(''));
   assert.equal(hudTimer(legacy), '00:00 / 03:00');

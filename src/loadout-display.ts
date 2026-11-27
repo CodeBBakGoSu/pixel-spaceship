@@ -43,6 +43,8 @@ export function renderDraftCard(button: HTMLButtonElement, card: DraftCard | und
   button.classList.add('loadout-draft-option');
   button.dataset.variant = model.variant;
   button.dataset.family = model.family;
+  if (model.category) button.dataset.category = model.category;
+  else delete button.dataset.category;
 
   const surface = span('loadout-draft-surface');
   surface.style.setProperty('--card-delay', `${index * 35}ms`);
@@ -54,7 +56,7 @@ export function renderDraftCard(button: HTMLButtonElement, card: DraftCard | und
 
   const content = span('loadout-draft-content');
   const tags = span('loadout-draft-tags');
-  tags.append(span('loadout-draft-family', model.familyLabel));
+  tags.append(span('loadout-draft-category', model.categoryLabel ?? model.familyLabel));
   if (model.variantLabel) tags.append(span('loadout-draft-rarity', model.variantLabel));
   if (model.evolution) tags.append(span('loadout-draft-evolution', model.evolution.badge));
   else if (model.pairHint) tags.append(span('loadout-draft-pair', `★ ${model.pairHint}`));
@@ -74,7 +76,7 @@ export function renderDraftCard(button: HTMLButtonElement, card: DraftCard | und
   if (model.growth) content.append(span('loadout-draft-growth', model.growth));
   if (model.cost) content.append(span('loadout-draft-cost', model.cost));
   if (model.evolution) content.append(span('loadout-draft-hint', model.evolution.hint));
-  if (model.setPreview && model.family !== 'buff' && model.family !== 'supply') {
+  if (model.setPreview && model.family !== 'buff' && model.family !== 'stat' && model.family !== 'supply') {
     const set = span('loadout-draft-set', model.setPreview.text);
     set.dataset.active = String(model.setPreview.tier > 0);
     set.prepend(createGearIcon(`set-${model.family}`, 14));

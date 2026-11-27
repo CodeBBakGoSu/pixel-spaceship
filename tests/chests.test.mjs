@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceChestSpawns, collectChest, createChestState, dropCarrierChest, rollChestRewards } from '../src/chests.ts';
+import { collectChest, createChestState, dropCarrierChest, rollChestRewards } from '../src/chests.ts';
 import { CHESTS } from '../src/data/items.ts';
-import { WAVE_FLY_IN_TICKS } from '../src/fly-in.ts';
 import { buildRadar } from '../src/instruments.ts';
-import { createStage, parseStageOptions } from '../src/stage.ts';
+import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { makeEnemy } from '../src/stage-enemies.ts';
-import { BANDS, TICKS_PER_SECOND } from '../src/stage-combat.ts';
+import { TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { enemyLimit, trimEscorts } from '../src/spawn-director.ts';
 import { random } from '../src/stage-random.ts';
 
@@ -17,50 +16,20 @@ const game = (seed = 19) => {
   return state;
 };
 
-test('the four differently seeded carriers arrive at their scheduled beats', () => {
-  function sortie(seed) {
-    const state = game(seed);
-    const arrivals = [];
-    for (let index = 0; index < CHESTS.length; index++) {
-      const chest = CHESTS[index], arrival = chest.second * TICKS_PER_SECOND;
-      state.tick = arrival - WAVE_FLY_IN_TICKS - 1;
-      advanceChestSpawns(state, ground);
-      assert.equal(state.enemies.length, 0);
-      state.tick++;
-      const streams = structuredClone(state.streams);
-      advanceChestSpawns(state, ground);
-      assert.deepEqual(state.streams, streams);
-      assert.equal(state.enemies.length, chest.escort ? 3 : 1);
-      const carrier = state.enemies.find(enemy => enemy.carrier === chest.id);
-      assert.equal(carrier.entry.arriveAt, arrival);
-      assert.equal(carrier.entry.target.alt, BANDS[2]);
-      assert.ok(state.enemies.every(enemy => enemy.entry));
-      arrivals.push(carrier.entry.target);
-      advanceChestSpawns(state, ground);
-      assert.equal(state.enemies.filter(enemy => enemy.carrier === chest.id).length, 1);
-      assert.equal(state.chests.next, index + 1);
-      state.enemies.length = 0;
-    }
-    return arrivals;
+test('the four encounter chests are scheduled and heal only when their definition grants it', () => {
+  assert.deepEqual(CHESTS.map(({ second, heal }) => [second, heal]), [[90, 15], [180, 0], [330, 15], [390, 15]]);
+  for (const chest of CHESTS) {
+    const state = game();
+    state.hull = 91;
+    const { x, z, altitude } = state.player;
+    state.chests.drops.push({ id: chest.id, x, z, alt: altitude });
+    stepStage(state, {}, ground);
+    assert.equal(state.phase, 'chest');
+    assert.equal(state.chests.offer, chest.id);
+    assert.equal(state.hull, chest.heal ? 100 : 91);
+    stepStage(state, {}, ground);
+    assert.equal(state.hull, chest.heal ? 100 : 91);
   }
-  assert.deepEqual(sortie(19), sortie(19));
-  assert.notDeepEqual(sortie(19), sortie(20));
-});
-
-test('a full regular cap defers a carrier rather than discarding its event', () => {
-  const state = game();
-  state.tick = CHESTS[0].second * TICKS_PER_SECOND - WAVE_FLY_IN_TICKS;
-  const limit = enemyLimit(state);
-  state.enemies = Array.from({ length: limit }, (_, index) => makeEnemy(state, 0, 60 + index, 1));
-  advanceChestSpawns(state, ground);
-  assert.equal(state.chests.next, 0);
-  assert.equal(state.enemies.length, limit);
-  state.enemies.pop();
-  state.tick++;
-  advanceChestSpawns(state, ground);
-  assert.equal(state.chests.next, 1);
-  assert.equal(state.enemies.length, limit);
-  assert.ok(state.enemies.some(enemy => enemy.carrier === CHESTS[0].id));
 });
 
 test('Ace escort trimming preserves living carriers for their scheduled loot', () => {
@@ -75,24 +44,13 @@ test('Ace escort trimming preserves living carriers for their scheduled loot', (
   assert.ok(state.enemies.includes(carrier));
 });
 
-test('Heat 5 adds wingmen to the first carrier and carries through the tier armor', () => {
-  const state = game();
-  state.heat = 5;
-  state.tick = CHESTS[0].second * TICKS_PER_SECOND - WAVE_FLY_IN_TICKS;
-  advanceChestSpawns(state, ground);
-  assert.deepEqual(state.enemies.map(enemy => enemy.carrier), [CHESTS[0].id, undefined, undefined]);
-  assert.equal(state.enemies[0].hp, 8);
-  assert.ok(state.enemies.slice(1).every(enemy => enemy.formation.leader === state.enemies[0].id));
-});
-
 test('only an engaged carrier kill drops one crate and collection requires its altitude', () => {
   const state = game();
-  state.tick = CHESTS[0].second * TICKS_PER_SECOND - WAVE_FLY_IN_TICKS;
-  advanceChestSpawns(state, ground);
-  const [carrier] = state.enemies;
+  const carrier = { ...makeEnemy(state, 20, 30, 1, 'bomber'), carrier: CHESTS[0].id };
   assert.equal(dropCarrierChest(state, carrier, ground), null);
   carrier.hp = 0;
   carrier.shotDown = true;
+  carrier.entry = {};
   assert.equal(dropCarrierChest(state, carrier, ground), null);
   Object.assign(carrier, { x: 20, z: 30, alt: 75 });
   delete carrier.entry;

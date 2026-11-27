@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BILLS, CHESTS } from '../src/data/items.ts';
 import { SWARM_CAPS, SWARM_EVENT, SWARM_EVENTS, swarmWindowAt } from '../src/data/phases.ts';
-import { advanceEnemies, makeEnemy, spawnEscortGnats } from '../src/stage-enemies.ts';
+import { advanceEnemies, makeEnemy } from '../src/stage-enemies.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { advanceSwarmEvent } from '../src/swarm-events.ts';
 import { decodeCheckpoint, encodeCheckpoint } from '../src/checkpoint.ts';
@@ -12,22 +12,22 @@ const flat = () => 35;
 const start = (mode = 'survivors') => {
   const state = createStage(parseStageOptions(`?mode=${mode}&seed=42&t=0`), flat);
   state.bills.next = BILLS.length;
-  state.chests.next = CHESTS.length;
   if (state.run) state.run.weaponLevels = {};
   return state;
 };
 const fleet = state => state.enemies.filter(e => e.hp > 0 && e.eventFlight);
 const orb = (state, alt, xp = 1) => ({ id: ++state.nextId, x: 20000, z: -30000, born: state.tick, alt, xp });
 
-test('fixed swarm/rest windows avoid live Bills and leave five seconds before the next offer', () => {
+test('ring pressure windows avoid live Bills and make room for the next chest encounter', () => {
   assert.deepEqual(SWARM_EVENTS.map(e => [e.start, e.kind, e.duration]), [
     [110, 'ring', 15], [315, 'ring', 10],
   ]);
   for (const e of SWARM_EVENTS) {
-    const end = e.start + e.duration + 15;
+    const end = e.start + e.duration;
+    const legacyEnd = end + SWARM_EVENT.restSeconds;
     assert.equal(swarmWindowAt(e.start - 1 / 60), undefined);
-    assert.equal(swarmWindowAt(end - 1 / 60), e);
-    assert.equal(swarmWindowAt(end), undefined);
+    assert.equal(swarmWindowAt(legacyEnd - 1 / 60), e);
+    assert.equal(swarmWindowAt(legacyEnd), undefined);
     for (const bill of BILLS) assert.ok(e.start > bill.second + bill.duration || end + 5 <= bill.second);
     for (const chest of CHESTS) assert.ok(e.start > chest.second || end + 5 <= chest.second);
   }
@@ -67,7 +67,7 @@ test('minute swarm events remain rings and do not mutate spawn streams', () => {
   }
 });
 
-test('swarm rest never pulls or collects pickups and leaves chest drops untouched', () => {
+test('background spawning resumes immediately after a ring and leaves nearby rewards collectable', () => {
   for (const event of SWARM_EVENTS) {
     const state = start();
     state.tick = (event.start + event.duration) * 60 - 1;
@@ -77,24 +77,16 @@ test('swarm rest never pulls or collects pickups and leaves chest drops untouche
     state.pickups.push(high, low, expired);
     const drop = { ...orb(state, 180), id: 'first-evolution' };
     state.chests.drops.push(drop);
+    state.swarmNotice = { kind: 'ring', band: 0, until: state.tick + 1 };
+    const rng = state.streams.spawn.rng;
     stepStage(state, {}, flat);
-    assert.equal(state.swarmNotice.kind, 'rest');
+    assert.equal(state.swarmNotice, undefined);
     assert.deepEqual(state.pickups.map(p => p.id), [high.id, low.id]);
     assert.ok(state.pickups.every(p => !p.pulling && !p.capture && !p.recovery));
     assert.deepEqual([state.metrics.orbs, state.salvage, state.xp], [0, 0, 0]);
-    const late = orb(state, 180);
-    state.pickups.push(late);
-    const rng = state.streams.spawn.rng;
-    for (let tick = 1; tick < 15 * 60; tick++) stepStage(state, { climb: 0.3 }, flat);
-    assert.equal(state.streams.spawn.rng, rng);
-    spawnEscortGnats(state, { x: 0, z: 0, alt: 125, band: 1 }, flat, 10);
-    assert.deepEqual(state.enemies, []);
-    assert.deepEqual(state.pickups, [high, late]);
-    assert.ok(state.pickups.every(p => !p.pulling && !p.capture && !p.recovery));
+    assert.notEqual(state.streams.spawn.rng, rng);
+    assert.ok(state.enemies.some(enemy => enemy.kind === 'gnat' && !enemy.eventFlight));
     assert.deepEqual(state.chests.drops, [drop]);
-    assert.deepEqual([state.metrics.orbs, state.salvage, state.xp], [0, 0, 0]);
-    stepStage(state, {}, flat);
-    assert.equal(state.swarmNotice, undefined);
   }
 });
 
@@ -112,6 +104,7 @@ test('legacy recovery still couples its notice to recent pickup recovery', () =>
 
 test('full pickup pool remains ordinary salvage at a wave end', () => {
   const state = start();
+  state.invulnerability = 60;
   state.tick = 125 * 60 - 1;
   for (let i = 0; i < 150; i++) state.pickups.push(orb(state, 180));
   stepStage(state, {}, flat);
@@ -150,7 +143,7 @@ test('pausing, leaving a chest uncollected, or resuming a phase checkpoint does 
   const { phaseDirector: originalDirector, ...originalState } = state;
   assert.deepEqual(JSON.stringify(restoredState), JSON.stringify(originalState));
   assert.equal(restoredDirector.intro, originalDirector?.intro ?? 1);
-  assert.equal(state.swarmNotice.kind, 'rest');
+  assert.equal(state.swarmNotice, undefined);
   const legacy = start('legacy');
   legacy.tick = 110 * 60 - 1;
   stepStage(legacy, {}, flat);

@@ -53,7 +53,7 @@ export const BOT_POLICY = {
   bandSwitchCost: 0.6, salvageValue: 1.8, threatCost: 0.7,
   lookaheadMin: 0.1, lookaheadMax: 0.6, dodgeMarginMin: 0, dodgeMarginMax: scaleTravel(5.5),
   turnGain: 2.35, pairBonus: 1.6, familyBonus: 0.8, emptyWeaponBonus: 2.7,
-  levelValue: 0.75, riskHullCost: 2, repairValue: 5, missingHullValue: 1.7,
+  levelValue: 0.75, riskHullCost: 2, repairValue: 5, missingHullValue: 0.17,
   rollAnticipation: 0.22, rollPredictionMargin: scaleTravel(2.2),
 } as const;
 
@@ -86,5 +86,6 @@ export const BOT_DRAFT_VALUES = {
   twin: 5, pods: 4.7, seeker: 4.9, rail: 3.8, flak: 4.3, ion: 3, drones: 4.5, phoenix: 3.4,
   'bomb-bay': 4.2, arc: 4.4, 'overdrive-coil': 4.2, 'hull-plating': 6, 'magnet-core': 3.8,
   'band-lens': 4.9, 'vector-thrusters': 4.7, 'flare-bay': 3, 'ordnance-rack': 3.5, 'fire-control': 4.2,
-  capacitor: 4.9, 'salvage-beacon': 4.6, repair: 0, damage: 4.8, credits: 0.5,
+  capacitor: 4.9, 'salvage-beacon': 4.6, repair: 0, credits: 0.5,
+  'stat-atk': 4.8, 'stat-def': 4.2, 'stat-aspd': 4.8, 'stat-spd': 3.8, 'stat-hp': 4.5,
 } as const satisfies Record<DraftChoiceId, number>;

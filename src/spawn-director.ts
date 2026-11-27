@@ -1,6 +1,4 @@
 import { phaseAt, SWARM_CAPS, type RegularSpawn } from './data/phases.ts';
-import { HEAT_TIERS } from './data/meta.ts';
-import { SURVIVOR_BALANCE } from './data/run-balance.ts';
 import { scaleTravel } from './data/speed.ts';
 import { SPAWN_WORLD } from './data/world.ts';
 import { ENEMY_KINDS, type RegularEnemyKind } from './enemy-kinds.ts';
@@ -124,9 +122,8 @@ function engagementSite(state: StageState, ground: Ground, kind: RegularEnemyKin
   return fallback;
 }
 
-export function spawnWave(state: StageState, wave: Wave, ground: Ground, rng: { rng: number } = state, hpScale = 1): void {
+export function spawnWave(state: StageState, wave: Wave, ground: Ground, rng: { rng: number } = state): void {
   const { player: p, enemies } = state;
-  const heatArmor = state.run ? HEAT_TIERS[state.heat].armorScale : 1;
   // Lay out the same combat formation at the pilot's projected position on the original wave beat.
   const travel = state.speed * WAVE_FLY_IN_TICKS / TICKS_PER_SECOND;
   const projected = { ...p, x: p.x + Math.sin(p.yaw) * travel, z: p.z + Math.cos(p.yaw) * travel };
@@ -182,8 +179,6 @@ export function spawnWave(state: StageState, wave: Wave, ground: Ground, rng: { 
     for (let i = first; i < enemies.length; i++) {
       const incoming = enemies[i];
       counts.set(incoming.kind, (counts.get(incoming.kind) ?? 0) + 1);
-      incoming.hp = Math.round(incoming.hp * hpScale) * heatArmor;
-      if (state.run && incoming.kind === 'aegis') incoming.maxHp = incoming.hp;
       incoming.shotAt += WAVE_FLY_IN_TICKS;
       incoming.maneuverAt += WAVE_FLY_IN_TICKS;
       beginEnemyFlyIn(state, incoming, ground, projected, mirror * 0.32);
@@ -227,7 +222,7 @@ function beatStream(spawn: { rng: number }): { rng: number } {
   return { rng: random(spawn) * 0x1_0000_0000 };
 }
 
-export function advancePhaseSpawns(state: StageState, ground: Ground, observeSwarm?: SwarmObserver): void {
+export function advancePhaseSpawns(state: StageState, ground: Ground, observeSwarm?: SwarmObserver, ringActive = false): void {
   const phase = phaseAt(state.tick / TICKS_PER_SECOND);
   const mobile = state.swarmCap === SWARM_CAPS.mobile;
   const gnatsPerMinute = mobile ? phase.gnatsPerMinuteMobile : phase.gnatsPerMinute;
@@ -241,13 +236,13 @@ export function advancePhaseSpawns(state: StageState, ground: Ground, observeSwa
   const regularCount = phase.regularPerMinute * minutes - (isOpening ? COAST_OPENING_TOTAL : 0);
   if (isOpening && state.tick < regularStart) {
     const wave = COAST_OPENING.find(wave => state.tick === wave.time * TICKS_PER_SECOND - WAVE_FLY_IN_TICKS);
-    if (wave) spawnWave(state, wave, ground, beatStream(state.streams.spawn), SURVIVOR_BALANCE.openingRegularHpScale);
+    if (wave) spawnWave(state, wave, ground, beatStream(state.streams.spawn));
   } else if (groupAt(state.tick, regularStart, until, regularCount) >= 0) {
     const rng = beatStream(state.streams.spawn);
     const { kind, band, bearing, range } = regularPick(phase.enemies, rng);
     const member = { kind, band, bearing: bearing * Math.PI / 180, range };
     const before = state.nextId;
-    spawnWave(state, { time: state.tick / TICKS_PER_SECOND, members: [member] }, ground, rng, phase.hpScale);
+    spawnWave(state, { time: state.tick / TICKS_PER_SECOND, members: [member] }, ground, rng);
     if (kind === 'aegis') for (const enemy of state.enemies) if (enemy.id > before && enemy.kind === 'aegis') enemy.elite = true;
   }
   const gnatCount = gnatsPerMinute * minutes;
@@ -255,7 +250,8 @@ export function advancePhaseSpawns(state: StageState, ground: Ground, observeSwa
   const pack = groupAt(state.tick, from + phase.gnatStart * TICKS_PER_SECOND, until, packs);
   if (pack >= 0) {
     const members = Math.floor(gnatCount * (pack + 1) / packs) - Math.floor(gnatCount * pack / packs);
-    spawnSwarm(state, phase, members, ground, beatStream(state.streams.spawn), observeSwarm);
+    const rng = beatStream(state.streams.spawn);
+    if (!ringActive) spawnSwarm(state, phase, members, ground, rng, observeSwarm);
   }
   if (state.tick >= from + phase.gnatStart * TICKS_PER_SECOND && state.tick < until
     && state.tick % TICKS_PER_SECOND === 0) {
@@ -264,7 +260,7 @@ export function advancePhaseSpawns(state: StageState, ground: Ground, observeSwa
     let live = 0;
     for (const enemy of state.enemies) if (enemy.kind === 'gnat' && enemy.hp > 0) live++;
     const members = Math.min(phase.packSize, floor - live, state.swarmCap - live);
-    if (members > 0) spawnSwarm(state, phase, members, ground, rng, observeSwarm);
+    if (members > 0 && !ringActive) spawnSwarm(state, phase, members, ground, rng, observeSwarm);
   }
 }
 
@@ -331,7 +327,8 @@ export function trimEscorts(state: StageState): void {
   if (state.run) {
     const regular = state.enemies.filter(enemy => enemy.kind !== 'gnat');
     if (regular.length <= limit) return;
-    regular.sort((a, b) => Number(!!b.carrier) - Number(!!a.carrier) || range(a) - range(b) || a.id - b.id);
+    regular.sort((a, b) => Number(!!(b.carrier || b.eliteSquad)) - Number(!!(a.carrier || a.eliteSquad))
+      || range(a) - range(b) || a.id - b.id);
     const survivors = new Set(regular.slice(0, limit));
     state.enemies = state.enemies.filter(enemy => enemy.kind === 'gnat' || survivors.has(enemy));
     return;

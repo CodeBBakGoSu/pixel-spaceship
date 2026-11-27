@@ -53,6 +53,7 @@ function runSortie(args, profile, seed, world) {
   const fullBuildObservation = createFullBuildObservation({ weaponSlots: DRAFT_RULES.maxSlots, buffSlots: DRAFT_RULES.maxSlots,
     maxWeaponLevel: DRAFT_RULES.maxWeaponLevel, maxBuffLevel: DRAFT_RULES.maxBuffLevel, ticksPerSecond: TICKS_PER_SECOND });
   let inputs = 0, peakLiveGnats = 0, gnatCapPressureBeats = 0;
+  let firstEvolutionSeconds = null;
   const observeSwarm = (live, cap, requestedBeyondRoom) => {
     const expectedCap = args.mobile ? SWARM_CAPS.mobile : SWARM_CAPS.desktop;
     if (cap !== expectedCap || live > cap) throw new Error(`Invalid Gnat cap for ${profile}, seed ${seed}`);
@@ -64,6 +65,10 @@ function runSortie(args, profile, seed, world) {
     const previousTick = stage.tick, previousKills = stage.kills, previousLevel = stage.level;
     const previousXp = stage.xp, previousSalvage = stage.salvage, previousPhase = stage.phase;
     stepStage(stage, pilot(stage, ground), ground, observeSwarm);
+    if (firstEvolutionSeconds === null && previousPhase === 'chest'
+      && stage.chestReveal?.some(reward => reward.kind === 'evolution')) {
+      firstEvolutionSeconds = stage.tick / TICKS_PER_SECOND;
+    }
     phaseTelemetry.record({ previousTick, previousKills, nextTick: stage.tick, nextKills: stage.kills, enemies: stage.enemies });
     progressionObservations.record({ previousTick, previousLevel, previousXp, previousSalvage, previousPhase,
       nextTick: stage.tick, nextLevel: stage.level, nextXp: stage.xp, nextSalvage: stage.salvage, nextPhase: stage.phase,
@@ -78,6 +83,7 @@ function runSortie(args, profile, seed, world) {
     survivalSeconds: clear ? RUN_END_TICK / TICKS_PER_SECOND : seconds,
     deathPhase: stage.phase === 'lost' ? phaseAt(seconds).id : null,
     hull: stage.hull, maxHull: stage.maxHull, hitsTaken: stage.hitsTaken, kills: stage.kills, levelUps: stage.level - 1,
+    reachedAce: stage.boss?.kind === 'ace', firstEvolutionSeconds,
     fullBuildSeconds: fullBuildObservation.finish(),
     weapons: Object.fromEntries(WEAPON_IDS.filter(id => stage.run.weaponLevels[id]).map(id => [id, stage.run.weaponLevels[id]])),
     buffs: Object.fromEntries(BUFF_IDS.filter(id => stage.run.buffLevels[id]).map(id => [id, stage.run.buffLevels[id]])),
@@ -112,6 +118,8 @@ function summarize(profile, runs) {
   const samples = runs.length;
   const bossClears = runs.filter(run => run.outcome === 'clear').length;
   const timeouts = runs.filter(run => run.outcome === 'timeout').length;
+  const reachedAce = runs.filter(run => run.reachedAce).length;
+  const clearedRuns = runs.filter(run => run.clear);
   const billsOffered = runs.reduce((sum, run) => sum + run.billsOffered, 0);
   const billsPaid = runs.reduce((sum, run) => sum + run.billsPaid, 0);
   const weapons = {};
@@ -130,6 +138,7 @@ function summarize(profile, runs) {
   return {
     profile, samples, clearRate: (bossClears + timeouts) / samples, bossClearRate: bossClears / samples,
     timeoutRate: timeouts / samples, deathRate: (samples - bossClears - timeouts) / samples,
+    reachedAce, medianClearLevelUps: clearedRuns.length ? distribution(clearedRuns, 'levelUps').median : null,
     survival: distribution(runs, 'survivalSeconds'), duration: distribution(runs, 'seconds'),
     deathPhases: breakdown(runs, 'deathPhase', PHASES.map(phase => phase.id)),
     endHull: breakdown(runs, 'hull', []), medianEndHull: distribution(runs, 'hull').median,
@@ -183,10 +192,11 @@ function main(values) {
   const observed = metric => `${metric.median === null ? '–' : metric.median.toFixed(1)} (${metric.observedRuns})`;
   console.table(report.profiles.map(row => ({
     profile: row.profile, seeds: row.samples, clear: percent(row.clearRate), boss: percent(row.bossClearRate),
-    timeout: percent(row.timeoutRate), 'survival p10/50/90 s':
+    timeout: percent(row.timeoutRate), loss: percent(row.deathRate), 'reached Ace': row.reachedAce, 'survival p10/50/90 s':
       [row.survival.p10, row.survival.median, row.survival.p90].map(value => value.toFixed(1)).join('/'),
     'run median s': row.duration.median.toFixed(1), 'end HP median': row.medianEndHull,
     'kills median': row.medianKills, 'terminal level-ups median': row.medianLevelUps, 'Bills %': row.billsPaidPct ?? '–',
+    'clear level-ups median': row.medianClearLevelUps ?? '–', 'first evolution s (med,n)': observed(row.firstEvolutionSeconds),
     'first XP s (med,n)': observed(row.firstXpGainSeconds), 'first draft s (med,n)': observed(row.firstDraftSeconds),
     'first level-up s (med,n)': observed(row.firstLevelUpSeconds),
     'levels 2/3/4 s (med,n)': [2, 3, 4].map(level => observed(row.levelUpTimes[level])).join(' / '),

@@ -28,6 +28,8 @@ const SRC_ROOT = resolve(REPO_ROOT, 'src');
 const HARNESS_PATH = fileURLToPath(import.meta.url);
 const GROUND = () => 35;
 const NEUTRAL_INPUT = { turn: 0, climb: 0, roll: 0, boost: false, bomb: false, flare: false };
+// Fodder keeps its coast-phase hull. The Ace stays alive for the entire DPS measurement.
+const SYNTHETIC_TARGET_HP = { gnat: 10, patrol: 25, ace: 12_000 };
 const PLAYER_PATH = Object.freeze({
   kind: 'neutral-forward-cruise', x: 0, yaw: 0, altitude: MID_ALTITUDE,
   speed: CRUISE_SPEED, input: NEUTRAL_INPUT,
@@ -111,7 +113,10 @@ function makeSpawnRng(seed, name) {
 function buildFixtures(seed) {
   const fixtures = [];
   const randomFor = name => makeSpawnRng(seed, name);
-  const add = fixture => fixtures.push({ durationTicks: BASELINE_TICKS, ...fixture });
+  const add = fixture => fixtures.push({
+    durationTicks: BASELINE_TICKS, ...fixture,
+    targets: fixture.targets.map(target => ({ ...target, hp: SYNTHETIC_TARGET_HP[target.kind] })),
+  });
 
   const forwardRng = randomFor('forward-column');
   const forwardTargets = Array.from({ length: 13 }, (_, index) => {
@@ -143,7 +148,7 @@ function buildFixtures(seed) {
   for (const range of [{ name: 'near', distance: 60 }, { name: 'middle', distance: 180 }, { name: 'far', distance: 300 }]) {
     const ace = {
       id: `ace-${range.name}`, kind: 'ace', motion: 'relative', spawnTick: 1,
-      x: 0, zOffset: range.distance, alt: MID_ALTITUDE, hp: 1200,
+      x: 0, zOffset: range.distance, alt: MID_ALTITUDE, hp: SYNTHETIC_TARGET_HP.ace,
     };
     for (const weapon of ['twin', 'pods', 'seeker']) add({
       id: `primary-ace-${range.name}-${weapon}`, group: `primary-ace-${range.name}`,
@@ -153,7 +158,7 @@ function buildFixtures(seed) {
   }
 
   const diagnosticAce = { id: 'ace-middle-lock-diagnostic', kind: 'ace', motion: 'relative', spawnTick: 1,
-    x: 0, zOffset: 180, alt: MID_ALTITUDE, hp: 1200 };
+    x: 0, zOffset: 180, alt: MID_ALTITUDE, hp: SYNTHETIC_TARGET_HP.ace };
   for (const lockPolicy of ['ready', 'suppressed']) add({
     id: `seeker-lock-diagnostic-${lockPolicy}`, group: 'seeker-lock-diagnostic',
     pairGroup: 'seeker-lock-diagnostic', kind: 'seeker-lock-diagnostic', weapon: 'seeker',
@@ -240,7 +245,7 @@ function buildFixtures(seed) {
     comparisonMode: 'qualitative-chain-coverage-not-matched-damage',
     condition: 'one isolated vulnerable Ace at the same forward range',
     ace: { id: 'arc-isolated-ace', kind: 'ace', motion: 'relative', spawnTick: arcSpawnTick,
-      x: 0, zOffset: 80, alt: MID_ALTITUDE, hp: 1200 }, targets: [],
+      x: 0, zOffset: 80, alt: MID_ALTITUDE, hp: SYNTHETIC_TARGET_HP.ace }, targets: [],
   });
 
   return fixtures;
@@ -296,7 +301,6 @@ export function simulateFixture(fixture, weapon = fixture?.weapon, seed = BASELI
   state.run.evolutions = {};
   state.run.weapons = [weapon];
   state.run.buffs = [];
-  state.run.damageUpgrades = 0;
   state.run.weaponSlots = 1;
   state.run.buffSlots = 0;
   state.heat = 0;
@@ -306,7 +310,7 @@ export function simulateFixture(fixture, weapon = fixture?.weapon, seed = BASELI
   assert.deepEqual(activeWeapons, [[weapon, BASELINE_LEVEL]]);
   assert.ok(Object.values(state.run.buffLevels).every(level => level === 0));
   assert.deepEqual(Object.keys(state.run.evolutions), []);
-  assert.equal(state.run.damageUpgrades, 0);
+  assert.deepEqual(state.run.statLevels, {});
 
   const initialManualInventory = { bombs: state.bombs, flareCharges: state.flareCharges };
   const expectedByTick = new Map();
@@ -620,9 +624,10 @@ export function buildBaseline({ seed = BASELINE_SEED, verifyRepeatability = true
     automaticWeaponOrdnance: 'enabled for selected Phoenix or Bomb Bay',
     targetMotion: 'seeded prescribed kinematics, independent of weapon until target death',
     targetSchedule: 'named rngStream(seed, p0-weapon-baseline:<fixture>) for seeded fixture variation',
+    targetHull: SYNTHETIC_TARGET_HP,
     stagePhaseSpawns: 'not run; direct fixture scheduler only',
     intrusionRadius: { value: INTRUSION_RADIUS, units: 'raw 3D world units', scaleTravelApplied: false },
-    aceFixture: 'vulnerable 1200-HP boss at fixed player-relative range and altitude; no movement, evasion or AI',
+    aceFixture: `vulnerable ${SYNTHETIC_TARGET_HP.ace}-HP measurement target at fixed player-relative range and altitude`,
     aceRangeInterpretation: '300 m is a range/flight diagnostic, not common-effective-range acceptance',
   };
   const conditionRecord = {

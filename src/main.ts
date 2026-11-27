@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import './style.css';
 import './numeric-hud.css';
+import './survivor-hud.css';
 import { drawAceLocks } from './ace-sights.ts';
 import { DamageFeedback, observeDamage } from './combat-feedback.ts';
 import { COMBAT_FEEDBACK as DAMAGE } from './data/combat-feedback.ts';
@@ -17,7 +18,7 @@ import { CombatAudio } from './combat-audio.ts';
 import { AEGIS_INNER_RADIUS, AEGIS_OUTER_RADIUS, AEGIS_VOLUME_CUE_OFFSETS,
   aegisOutlineAltitude, shouldShowAegisCue } from './aegis-volume-render.ts';
 import { CLOSE_EVOLUTIONS } from './data/close-evolutions.ts';
-import { phaseAt, RUN_BOSS_SECONDS, RUN_END_SECONDS } from './data/phases.ts';
+import { RUN_BOSS_SECONDS, RUN_END_SECONDS } from './data/phases.ts';
 import { ROLL_PARRY_XP } from './data/roll.ts';
 import type { Heat } from './data/meta.ts';
 import { isNewEnemyKind } from './enemy-kinds.ts';
@@ -44,7 +45,7 @@ import { diveWarningTarget, findAegisTouchCueRects, findTouchCueRect, firstTouch
 import { activeTrail, canManeuver, chooseManeuver, exitAltitude, formerPursuer, MANEUVERS, maneuverAllowsControl, maneuverAttitude,
   maneuverForKey, maneuverViewYaw, trailEnd } from './maneuvers.ts';
 import { dailySeed, normalizeHeat, normalizeProfile, purchaseUpgrade, type Profile } from './meta.ts';
-import type { DraftCard } from './progression.ts';
+import { isBuffId, isWeaponId, type DraftCard } from './progression.ts';
 import { clockText, hudHullTone, NumericHud } from './numeric-hud.ts';
 import { primeP1Fixture } from './p1-fixture.ts';
 import { BEACON_SIGNAL_SECONDS, isLandmarkId } from './reach.ts';
@@ -53,7 +54,7 @@ import { primeRosterSheet, rosterSubject } from './roster-sheet.ts';
 import { renderRunSummary } from './run-summary-display.ts';
 import { FlightScene, OVERHEAD_EFFECT_PLANE_ALTITUDE } from './scene.ts';
 import { sortieVfxMode } from './sortie-vfx.ts';
-import { activeAce, bossTick, endTick, parseStageOptions, stepStage } from './stage.ts';
+import { activeAce, bossTick, parseStageOptions, stepStage } from './stage.ts';
 import { clamp, inBand, MAX_ALTITUDE, STEP,
   TICKS_PER_SECOND, WIPE_DURATION } from './stage-combat.ts';
 import type { AceTell, ChestReward, DraftId, Effect, ManeuverKind, Outcome, StageInput } from './stage-types.ts';
@@ -66,6 +67,7 @@ import { shouldShowSwarmNotice } from './hud-notices.ts';
 import { initialCockpitHorizonLock, initialScreenShake, normalizeScreenShake,
   saveCockpitHorizonLock, saveScreenShake } from './motion-settings.ts';
 import { stageRenderTick } from './render-cadence.ts';
+import { SurvivorHud } from './survivor-hud.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const root = $('.experience');
@@ -80,8 +82,7 @@ const guideBody = $('.guide-body');
 const draftCard = $('#draft-card');
 const chestCard = $('#chest-card');
 const draftButtons = [...draftCard.querySelectorAll<HTMLButtonElement>('[data-pick]')];
-const sortieStrip = $('#sortie-strip'), loadoutHud = $('#loadout-hud'), gearToast = $('#gear-toast');
-const billCount = $('#bill-count');
+const loadoutHud = $('#loadout-hud'), gearToast = $('#gear-toast');
 const checkpointPrompt = $('#checkpoint-prompt');
 const touchControls = $('#touch-controls');
 const touchThreatCue = $('#touch-threat-cue');
@@ -106,6 +107,7 @@ const flightMessage = $('#flight-message');
 const maneuverCue = $('#maneuver-cue');
 const reversalCue = $('#reversal-cue');
 const numericHud = new NumericHud(root);
+const survivorHud = new SurvivorHud($('#survivor-hud'));
 // --- S7e lane ---
 const aceHud = $('#boss-hud'), aceBar = $('#boss-health'), aceMeter = $('#ace-meter');
 const mirrorThreat = new RearMirrorThreat();
@@ -138,6 +140,8 @@ const chestDisplay = createChestDisplay(chestCard, action => { pendingChest = ac
 const demoBullets = query.get('fixture') === 'bullets';
 const flightFixture = isFlightFixture(query.get('fixture'));
 const worldFixture = query.get('fixture') === 'world';
+const survivorHudFixture = query.get('fixture') === 'survivor-hud';
+const staticSurvivorHudFixture = survivorHudFixture && query.get('live') !== '1';
 const fidelityFixture = query.get('fixture') === 'fidelity';
 const p1Fixture = import.meta.env.DEV && ['p1-cache', 'p1-combat'].includes(query.get('fixture') ?? '');
 const rosterSheet = query.get('fixture') === 'roster-sheet' ? rosterSubject(query.get('kind')) : null;
@@ -145,6 +149,10 @@ const comparisonScale = fidelityFixture && query.get('compare') === String(COMPA
 if (demoBullets || flightFixture || fidelityFixture || rosterSheet || p1Fixture) {
   query.set('mode', 'survivors');
   query.set('t', '0');
+}
+if (survivorHudFixture) {
+  query.set('mode', 'survivors');
+  if (!query.has('t')) query.set('t', '30');
 }
 if (rosterSheet) {
   query.set('view', 'chase');
@@ -516,33 +524,46 @@ function setRect(name: string, box: Rect): void {
 
 function layoutFlight(): void {
   layoutView = state.view;
-  phone = touch ? phoneLayout(innerWidth, innerHeight, safe, state.view, !!state.run) : null;
+  const survivors = !!state.run;
+  root.classList.toggle('survivor-mode', survivors);
+  phone = touch ? phoneLayout(innerWidth, innerHeight, safe, state.view, survivors) : null;
   const cueSlots = phone ? findAegisTouchCueRects(phone, TOUCH_THREAT_CUE_SIZE) : [];
   aegisCueSlot = cueSlots[0] ?? null;
   touchThreatCueSlot = cueSlots[1] ?? null;
   soloThreatCueSlot = phone ? findTouchCueRect(phone, TOUCH_THREAT_CUE_SIZE) : null;
   if (aegisCueSlot) setRect('aegis-volume-cue', aegisCueSlot);
   aegisVolumeCue.hidden = true;
-  hud = phone ?? desktopLayout(innerWidth, innerHeight, safe);
+  hud = phone ?? desktopLayout(innerWidth, innerHeight, safe, survivors);
   for (const key of ['hud', 'boss', 'radio', 'objective', 'radar', 'alt'] as const) setRect(key, hud[key]);
   if (phone) {
     for (const key of ['playfield', 'controls', 'pause', 'stick', 'loop', 'roll', 'boost', 'view'] as const) setRect(key, phone[key]);
   }
-  if (state.run) layoutSortieHud();
-  cockpit = state.view === 'cockpit' ? phone?.cockpit ?? cockpitLayout(innerWidth, innerHeight, safe, hud.objective) : null;
+  const combat = hud.survivor?.combat;
+  if (hud.survivor) {
+    setRect('survivor-xp', hud.survivor.xp);
+    setRect('survivor-status', hud.survivor.status);
+    setRect('survivor-combat', hud.survivor.combat);
+    setRect('bill', hud.survivor.bill);
+    const flightBottom = Math.min(hud.survivor.combat.y, phone?.controls.y ?? innerHeight);
+    root.style.setProperty('--survivor-flight-bottom', `${flightBottom}px`);
+  }
+  const bottomReserve = combat ? innerHeight - safe.bottom - combat.y + 4 : 0;
+  cockpit = state.view === 'cockpit'
+    ? phone?.cockpit ?? cockpitLayout(innerWidth, innerHeight, safe, hud.objective, undefined, bottomReserve) : null;
   if (cockpit) {
     setRect('cockpit-message', cockpit.message);
     if (cockpit.help) setRect('cockpit-help', cockpit.help);
     root.style.setProperty('--maneuver-center-y', `${Math.round(cockpit.aiming.y + cockpit.aiming.height * 0.42)}px`);
   }
-  cockpitDisplay.resize(cockpit, innerWidth, innerHeight, language, t, !!state.run);
+  cockpitDisplay.resize(cockpit, innerWidth, innerHeight, language, t, survivors);
   feedback.resize(innerWidth, innerHeight, phone, cockpit);
   radar.width = Math.max(1, hud.radar.width);
   radar.height = Math.max(1, hud.radar.height);
   navRadar.resize(radar.width, radar.height, font, t('hud.nav'));
   const mapSize = Math.min(touch ? 66 : 78, radar.width);
   const mapY = hud.radar.y + hud.radar.height + 5;
-  const beside = phone ? mapY + mapSize > phone.controls.y : hud.radar.x - mapSize - 5 > hud.radio.x + hud.radio.width;
+  const beside = phone ? mapY + mapSize > phone.playfield.y + phone.playfield.height
+    : hud.radar.x - mapSize - 5 > hud.radio.x + hud.radio.width;
   setRect('arena-map', {
     x: beside ? hud.radar.x - mapSize - 5 : phone ? hud.radar.x + radar.width - mapSize : hud.alt.x - mapSize - 5,
     y: beside ? hud.radar.y : Math.max(mapY, hud.alt.y),
@@ -564,6 +585,7 @@ function aegisOutlineObscured(): boolean {
   const viewport = { width: innerWidth, height: innerHeight };
   const controls = touchControlOcclusionRect(phone, viewport);
   const obstacles: Rect[] = [phone.hud, phone.boss, phone.radio, phone.objective, phone.radar, phone.alt, controls];
+  if (phone.survivor) obstacles.push(phone.survivor.xp, phone.survivor.status, phone.survivor.combat);
   if (phone.dashboard) obstacles.push(phone.dashboard);
   const aircraft = scene.projectAirframe(state, 'player');
   if (aircraft && Number.isFinite(aircraft.radius)) {
@@ -579,30 +601,6 @@ function aegisOutlineObscured(): boolean {
     if (screenPointObscured(projected, viewport, obstacles)) return true;
   }
   return false;
-}
-
-function layoutSortieHud(): void {
-  const left = hud.hud.x;
-  let slots: Rect, bill: Rect;
-  if (phone?.orientation === 'portrait') {
-    const y = hud.radio.y + hud.radio.height + 4, width = 169;
-    slots = { x: left, y, width, height: 110 };
-    bill = { x: left + width + 6, y, width: hud.hud.width - width - 6, height: 132 };
-  } else if (phone) {
-    const y = hud.objective.y + hud.objective.height + 6;
-    slots = { x: left + (state.view === 'cockpit' ? 58 : 179), y, width: 211, height: 72 };
-    const x = hud.objective.x + hud.objective.width + 8;
-    bill = { x, y: hud.hud.y, width: phone.playfield.width - (x - left), height: 92 };
-  } else {
-    const mapReserve = Math.min(78, hud.radar.width) + 5;
-    const width = 218, x = Math.max(left, hud.radar.x - mapReserve - width - 8), y = hud.hud.y;
-    slots = { x, y, width, height: 126 };
-    const billWidth = 235, billX = Math.max(left, x - billWidth - 9);
-    bill = { x: billX, y: billX < left + 285 ? hud.objective.y + hud.objective.height + 6 : y,
-      width: billWidth, height: 110 };
-  }
-  setRect('sortie-strip', slots);
-  setRect('bill', bill);
 }
 
 function resize(): void {
@@ -650,7 +648,7 @@ function objectiveText(): string {
     const site = worldSiteObjective(state, t);
     if (site) return site;
     if (!state.run && state.tick < 40 * TICKS_PER_SECOND) return t('objective.reach');
-    return t('objective.survivors', { time: clockText(bossTick(state) / TICKS_PER_SECOND) });
+    return t(state.run ? 'objective.survivors' : 'objective.legacyWaves', { time: clockText(bossTick(state) / TICKS_PER_SECOND) });
   }
   return t(ace.entry ? 'objective.aceInbound' : state.run ? 'objective.aceFightSurvivors' : 'objective.aceFight') + navigation;
 }
@@ -688,6 +686,7 @@ function updateRadio(): void {
 }
 
 function updateHud(readout: RadarReadout): void {
+  survivorHud.update(state, t, language);
   updateBillDisplay(state, t);
   aegisVolumeCue.hidden = !shouldShowAegisCue({
     view: state.view,
@@ -699,14 +698,7 @@ function updateHud(readout: RadarReadout): void {
     outlineObscured: !!(touch && phone && aegisCueSlot && state.run?.evolutions.pods
       && state.phase === 'playing' && !state.paused && aegisOutlineObscured()),
   });
-  sortieStrip.hidden = !state.run;
-  billCount.hidden = !state.run;
-  if (state.run) {
-    renderLoadoutHud(loadoutHud, state.run, language);
-    if (!billCount.firstElementChild?.classList.contains('gear-icon')) billCount.prepend(createGearIcon('bill', 14));
-    setText('#bill-count b', `${state.bills.paid}/${state.bills.offered}`);
-  }
-  const notice = state.phaseNotice, swarm = state.swarmNotice, banner = $('#phase-banner');
+  const notice = state.run ? null : state.phaseNotice, swarm = state.swarmNotice, banner = $('#phase-banner');
   const showSwarm = shouldShowSwarmNotice(!!state.run, swarm?.kind);
   banner.hidden = (!notice && !showSwarm) || state.phase !== 'playing' || state.paused;
   if (swarm && showSwarm && !banner.hidden) {
@@ -724,10 +716,10 @@ function updateHud(readout: RadarReadout): void {
       setText('#gear-toast-name', t(`item.${gearNotice.item.id}.title`));
     } else {
       const { card, level } = gearNotice;
-      const capped = card.id === 'damage' && card.nextLevel === card.currentLevel;
-      const name = t(capped ? 'draft.damageCap.title' : `item.${card.id}.title`);
+      const name = t(`item.${card.id}.title`);
       setText('#gear-toast-heading', t('draft.applied', { level }));
-      setText('#gear-toast-name', card.nextLevel > card.currentLevel ? t('draft.appliedGear', { name, level: card.nextLevel }) : name);
+      const leveledGear = card.category !== 'stat' && card.category !== 'supply';
+      setText('#gear-toast-name', leveledGear ? t('draft.appliedGear', { name, level: card.nextLevel }) : name);
     }
   }
   const ready = canManeuver(state, 'immelmann');
@@ -736,18 +728,13 @@ function updateHud(readout: RadarReadout): void {
   const lowBoost = ready && selected === 'j-turn' && state.boost < MANEUVERS['j-turn'].boost;
   numericHud.update(state, t, ready && !lowBoost);
   updateRearDangerCue(readout, ready && !lowBoost);
-  const time = Math.max(0, Math.ceil((endTick(state) - state.tick) / TICKS_PER_SECOND));
-  if (state.run) {
-    const eta = Math.ceil((bossTick(state) - state.tick) / TICKS_PER_SECOND);
-    setText('#sortie-phase', t(`phase.${phaseAt(state.tick / TICKS_PER_SECOND).id}`));
-    setText('#ace-countdown', eta > 0 ? t('stageHud.aceEta', { time: clockText(eta) }) :
-      t('stageHud.timeLeft', { time: clockText(time) }));
+  if (!state.run) {
+    setText('#score', String(state.score).padStart(6, '0'));
+    setText('#salvage', `◆ ${state.salvage}`);
   }
-  setText('#score', String(state.score).padStart(6, '0'));
-  setText('#salvage', `◆ ${state.salvage}`);
   setText('#objective', objectiveText());
   // --- S7e lane ---
-  const ace = activeAce(state);
+  const ace = state.run ? null : activeAce(state);
   aceHud.hidden = !ace;
   if (ace) {
     const percent = Math.ceil(100 * ace.hp / ace.maxHp);
@@ -889,7 +876,9 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
     const delta = contact.alt - p.altitude;
     const mark = relativeMark(delta, false);
     const point = mark !== '=' && canCueAltitude(p, contact.alt) && scene?.project(contact);
-    const field = phone?.playfield ?? { x: 15, y: hud.objective.y + hud.objective.height + 5, width: innerWidth - 30, height: innerHeight - hud.objective.y - 45 };
+    const fieldTop = hud.objective.y + hud.objective.height + 5;
+    const fieldBottom = hud.survivor?.combat.y ?? innerHeight + hud.objective.height - 40;
+    const field = phone?.playfield ?? { x: 15, y: fieldTop, width: innerWidth - 30, height: fieldBottom - fieldTop };
     const cueWidth = 90;
     if (point && point.x >= field.x + cueWidth / 2 && point.x + cueWidth / 2 <= field.x + field.width
       && point.y > field.y + 52 && point.y < field.y + field.height - 18 && point.x + cueWidth / 2 < hud.radar.x) {
@@ -938,13 +927,14 @@ function updateMenu(): void {
   gameCard.classList.toggle('debrief', !!state.summary);
   $('#hangar-panel').hidden = !state.run || !persistent || interrupted || !(status === 'title' || status === 'paused' || state.summary);
   $('#run-summary').hidden = !state.summary;
+  renderLoadoutHud(loadoutHud, status === 'paused' ? state.run : null, language);
   $('#retreat-action').hidden = !state.run || status !== 'paused' || interrupted;
   primary.hidden = status === 'paused' && interrupted;
   const checkpoint = status === 'title' ? decodeCheckpoint(checkpointData) : null;
   checkpointPrompt.hidden = !checkpoint;
   if (checkpoint) {
     const seconds = checkpoint.tick / TICKS_PER_SECOND;
-    setText('#checkpoint-copy', t('checkpoint.prompt', { phase: t(`phase.${phaseAt(seconds).id}`), time: clockText(seconds) }));
+    setText('#checkpoint-copy', t('checkpoint.prompt', { time: clockText(seconds) }));
   }
   if (!$('#hangar-panel').hidden) renderHangar();
   if (showing) {
@@ -960,12 +950,15 @@ function updateMenu(): void {
   } else if (drafting) {
     banishing = false;
     setText('#draft-detail', t('draft.detail', { level: state.level + 1 }));
-    draftButtons.forEach((button, index) => renderDraftCard(button, state.run?.cards[index], state, language, index));
+    draftButtons.forEach((button, index) => {
+      button.disabled = false;
+      renderDraftCard(button, state.run?.cards[index], state, language, index);
+    });
     const run = state.run;
     $('#draft-actions').hidden = !run || !(run.rerolls || run.banishes || run.skips);
     setText('#draft-reroll', t('draft.rerolls', { count: run?.rerolls ?? 0 }));
     $<HTMLButtonElement>('#draft-reroll').disabled = !run?.rerolls;
-    $('#draft-banish').hidden = !run?.banishes;
+    $('#draft-banish').hidden = !run?.banishes || !run.cards.some(banishableDraftCard);
     $('#draft-banish').setAttribute('aria-pressed', 'false');
     $('#draft-skip').hidden = !run?.skips;
     draftButtons[0].focus({ preventScroll: true });
@@ -1027,10 +1020,16 @@ function action(): void {
   else if (state.rank) pendingStart = true;
 }
 
+function banishableDraftCard(card?: DraftCard): boolean {
+  return !!card && (isWeaponId(card.id) || isBuffId(card.id));
+}
+
 function choose(index: number): void {
   if (state.phase !== 'draft') return;
   const card = state.run?.cards[index];
-  if (banishing && card) pendingDraft = { banish: card.id };
+  if (banishing) {
+    if (card && banishableDraftCard(card)) pendingDraft = { banish: card.id };
+  }
   else pendingDraft = { pick: state.draft[index] };
 }
 
@@ -1063,6 +1062,9 @@ $('#draft-reroll').addEventListener('click', () => { pendingDraft = { reroll: tr
 $('#draft-banish').addEventListener('click', event => {
   banishing = !banishing;
   (event.currentTarget as HTMLButtonElement).setAttribute('aria-pressed', String(banishing));
+  draftButtons.forEach((button, index) => {
+    button.disabled = banishing && !banishableDraftCard(state.run?.cards[index]);
+  });
 });
 $('#draft-skip').addEventListener('click', () => { pendingDraft = { skip: true }; });
 window.addEventListener('resize', resize);
@@ -1402,7 +1404,7 @@ function flightInput(): StageInput {
 function advance(tickTime: number): void {
   if (!graphics.canAdvance || !scene || guide || (persistent && document.hidden)) return;
   if (query.get('fixture') === 'damage') { advanceDamageFixture(state); return; }
-  if (flightFixture || fidelityFixture || freezeRoster || staticWorldFixture || rosterSheet || (bulletFixture && !bulletFixture.stress)) return;
+  if (flightFixture || fidelityFixture || freezeRoster || staticSurvivorHudFixture || staticWorldFixture || rosterSheet || (bulletFixture && !bulletFixture.stress)) return;
   const before = state.tick, yaw = state.player.yaw;
   const settlementBefore = state.pendingFinish?.settlementTick;
   const priorSummary = state.summary;
@@ -1480,8 +1482,7 @@ function advance(tickTime: number): void {
     if (card) {
       gearNotice = { kind: 'upgrade', card, level: state.level, until: state.tick + 3 * TICKS_PER_SECOND };
       gearToast.dataset.kind = 'upgrade';
-      const capped = card.id === 'damage' && card.nextLevel === card.currentLevel;
-      $('#gear-toast-icon').replaceChildren(createGearIcon(capped ? 'credits' : card.id, 36));
+      $('#gear-toast-icon').replaceChildren(createGearIcon(card.id, 36));
     }
   }
   if (state.chestReveal !== previousReveal) {
@@ -1608,7 +1609,7 @@ function render(now: number): boolean {
   let cautions = 0;
   if (audioActive) {
     if (rearDanger) cautions |= 1;
-    if (hudHullTone(state.hull) !== 'normal') cautions |= 2;
+    if (hudHullTone(state) !== 'normal') cautions |= 2;
     if (cockpit) {
       const warnings = cockpitWarnings(state, clearance, motion.climb, audioCockpitWarnings);
       if (warnings.terrain === 'pullUp') cautions |= 4;
@@ -1788,7 +1789,7 @@ function animate(now: number): void {
     return;
   }
   const timingFlight = state.phase === 'playing' && !state.paused && !document.hidden && !guide
-    && !flightFixture && !fidelityFixture && !freezeRoster && !staticWorldFixture && !rosterSheet && (!bulletFixture || bulletFixture.stress);
+    && !flightFixture && !fidelityFixture && !freezeRoster && !staticSurvivorHudFixture && !staticWorldFixture && !rosterSheet && (!bulletFixture || bulletFixture.stress);
   if (scene?.observeRenderFrame(timingFlight ? elapsed * 1000 : null)) {
     refreshRenderQuality();
     dirty = true;

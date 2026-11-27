@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { ACE, ACE_PHASES } from '../src/data/ace.ts';
-import { SURVIVOR_BALANCE, SURVIVOR_PLAYER_DAMAGE } from '../src/data/run-balance.ts';
 import { BOOST_SPEED } from '../src/flight.ts';
 import { ROLLS } from '../src/data/roll.ts';
 import { advanceAce, makeAce } from '../src/ace.ts';
 import { SKIM_BAND } from '../src/bands.ts';
-import { aceVulnerable, advanceShots, BANDS, hurtAce } from '../src/stage-combat.ts';
+import { aceVulnerable, advanceShots, BANDS, hurtAce, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { activeAce, createStage, parseStageOptions, RUN_BOSS_TICK, RUN_END_TICK, stepStage } from '../src/stage.ts';
 
 const ground = () => 0;
@@ -55,11 +54,12 @@ test('a distant pilot gets a local Ace intercept and cover after leaving the ori
   assert.ok(state.enemies.every(enemy => Math.hypot(enemy.x - ace.x, enemy.z - ace.z) < 130));
 });
 
-test('the Survivors Ace hull uses the tunable balance scale', () => {
+test('the Survivors Ace has 2200 base hull and Legacy keeps 42', () => {
   const state = stage();
-  const expected = Math.round(ACE.hull.survivors * SURVIVOR_BALANCE.aceHullScale);
-  assert.equal(state.boss.hp, expected);
-  assert.equal(state.boss.maxHp, expected);
+  assert.equal(state.boss.hp, 2200);
+  assert.equal(state.boss.maxHp, 2200);
+  const legacy = stage('?mode=legacy&fixture=ace');
+  assert.equal(legacy.boss.hp, 42);
 });
 
 test('Ace health crosses both phase thresholds and only calls cover once', () => {
@@ -80,7 +80,7 @@ test('Ace health crosses both phase thresholds and only calls cover once', () =>
   assert.equal(cues.filter(kind => kind === 'carrier').length, 1);
 });
 
-test('Ace skips cover once the nine-minute clear-out has removed escorts', () => {
+test('Ace can call its cover flight on a late phase transition', () => {
   const state = stage(), ace = state.boss;
   ace.tell = null;
   state.tick = 9 * 60 * 60;
@@ -89,8 +89,8 @@ test('Ace skips cover once the nine-minute clear-out has removed escorts', () =>
   state.tick++;
   advanceAce(state, ground, { tell(kind) { cues.push(kind); } });
   assert.equal(ace.phase, 2);
-  assert.equal(state.enemies.length, 0);
-  assert.equal(cues.includes('carrier'), false);
+  assert.ok(state.enemies.some(enemy => enemy.kind === 'interceptor'));
+  assert.equal(cues.includes('carrier'), true);
 });
 
 test('Ace rolls are telegraphed and followed by a punish window', () => {
@@ -147,19 +147,33 @@ for (const kind of ['gun', 'missile']) {
     assert.equal(state.shots.length, ACE_PHASES[2][kind].length);
     assert.ok(state.shots.every(shot => shot.kind === 'hostile' &&
       (kind === 'missile') === (shot.hostileKind === 'ace-missile')));
-    const expectedSpeed = BOOST_SPEED * ACE[kind].speedScale * SURVIVOR_BALANCE.aceProjectileSpeedScale;
+    const expectedSpeed = BOOST_SPEED * ACE[kind].speedScale * ACE.survivors.projectileSpeedScale;
     assert.ok(state.shots.every(shot => Math.abs(Math.hypot(shot.vx, shot.vz) - expectedSpeed) < 1e-9));
-    assert.ok(state.shots.every(shot => shot.damage === SURVIVOR_PLAYER_DAMAGE * SURVIVOR_BALANCE.aceProjectileDamageScale));
+    assert.ok(state.shots.every(shot => shot.damage === 24));
   });
 }
 
-test('Ace refire delay uses the tunable fire interval scale', () => {
+test('Ace refire delay uses the Survivors phase interval at Heat 0', () => {
   const state = stage('?fixture=ace&phase=2&cue=gun'), ace = state.boss;
   const fireAt = ace.tell.until;
   state.tick = fireAt;
   advanceAce(state, ground);
-  const expected = Math.round(ACE_PHASES[2].fireTicks * SURVIVOR_BALANCE.aceFireIntervalScale);
-  assert.equal(ace.attackAt - fireAt, expected);
+  assert.equal(ace.attackAt - fireAt, Math.round(ACE_PHASES[2].fireTicks * 0.75));
+});
+
+test('a live Survivors gun tell leads the pilot through its warning interval', () => {
+  const state = stage('?fixture=ace&cue=gun'), ace = state.boss;
+  ace.tell = null;
+  state.threatBudget.spends = [];
+  state.tick = ace.attackAt;
+  const { x, z } = state.player;
+  state.player.vx = 12;
+  state.player.vz = 88;
+  advanceAce(state, ground);
+  assert.equal(ace.tell?.kind, 'gun');
+  const lead = ACE.attack.leadSeconds + ACE.gun.warningTicks / TICKS_PER_SECOND;
+  assert.equal(ace.tell.x, x + 12 * lead);
+  assert.equal(ace.tell.z, z + 88 * lead);
 });
 
 test('a guided Ace missile travels through the existing same-band parry path', () => {

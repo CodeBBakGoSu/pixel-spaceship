@@ -45,30 +45,20 @@ function launch(state: StageState, event: SwarmEvent, ground: Ground, observe?: 
   observe?.(live.length - retire.size + requested, state.swarmCap, slots.length > state.swarmCap - live.length);
 }
 
-/** A scheduled formation takes the place of the ordinary director. */
+/** Ordinary gnat packs yield while a ring is closing. */
 export function advanceSwarmEvent(state: StageState, ground: Ground, observe?: SwarmObserver): boolean {
   if (state.swarmNotice && state.tick >= state.swarmNotice.until) delete state.swarmNotice;
   const event = swarmWindowAt(state.tick / TICKS_PER_SECOND);
   if (!event) return false;
-  if (state.suppressedSwarmEvents?.includes(event.start)) return false;
   if (state.tick === event.start * TICKS_PER_SECOND) launch(state, event, ground, observe);
+  if (state.run) return state.swarmNotice?.kind === 'ring';
   if (state.tick === (event.start + event.duration) * TICKS_PER_SECOND) {
-    if (!state.run) {
-      for (const pickup of state.pickups) {
-        if (state.tick - pickup.born >= 60 * TICKS_PER_SECOND) continue;
-        pickup.recovery = { until: state.tick + tuning.legacyMagnetTicks, sourceAlt: pickup.alt };
-        pickup.pulling = true;
-      }
+    for (const pickup of state.pickups) {
+      if (state.tick - pickup.born >= 60 * TICKS_PER_SECOND) continue;
+      pickup.recovery = { until: state.tick + tuning.legacyMagnetTicks, sourceAlt: pickup.alt };
+      pickup.pulling = true;
     }
-    state.swarmNotice = { kind: state.run ? 'rest' : 'recovery', until: state.tick + tuning.restSeconds * TICKS_PER_SECOND };
+    state.swarmNotice = { kind: 'recovery', until: state.tick + tuning.restSeconds * TICKS_PER_SECOND };
   }
   return true;
-}
-
-export function suppressSwarmEvent(state: StageState): void {
-  const event = swarmWindowAt(state.tick / TICKS_PER_SECOND);
-  if (!event || state.tick < event.start * TICKS_PER_SECOND) return;
-  state.suppressedSwarmEvents ??= [];
-  if (!state.suppressedSwarmEvents.includes(event.start)) state.suppressedSwarmEvents.push(event.start);
-  if (state.swarmNotice) delete state.swarmNotice;
 }

@@ -1,5 +1,5 @@
 import { advanceBank, advanceBankDrive, advanceBankDrop, advancePitch, bankThrustFactor, bankYawRate, boostAirspeed,
-  CRUISE_SPEED, pitchLimitScale, pitchSpeedFactor, pitchVerticalSpeed } from './flight.ts';
+  CRUISE_SPEED, pitchLimitScale, pitchSpeedFactor, pitchVerticalSpeed, playerFlightSpeeds } from './flight.ts';
 import { fixedBand, SKIM, skimAltitude } from './bands.ts';
 import { gnatBursts } from './combat-feedback.ts';
 import { scaleTravel } from './data/speed.ts';
@@ -11,34 +11,35 @@ import { WAVE_FLY_IN_TICKS } from './fly-in.ts';
 import type { CombatEvents } from './hostile-events.ts';
 import { advanceManeuver, BODY_GRACE_TICKS, canManeuver, exitAltitude, MANEUVERS,
   flightCeiling, maneuverAllowsControl, TRAIL_SAMPLE_TICKS, turnExitBurst } from './maneuvers.ts';
-import { ENEMY_KINDS, isBodyHazard, isNewEnemyKind, type NewEnemyKind } from './enemy-kinds.ts';
+import { ENEMY_KINDS, enemyContactDamage, isBodyHazard, isNewEnemyKind, type NewEnemyKind } from './enemy-kinds.ts';
 import { addBomberEscort, advanceEnemies, formationIdForDefeat, makeEnemy, placeSkimEnemy, postponeEnemyShot, warnHarrier } from './stage-enemies.ts';
 import { advancePhaseSpawns, relocateStragglers, spawnWave, trimEscorts, WAVES } from './spawn-director.ts';
 import { advancePhaseDirector } from './phase-director.ts';
 import { random, rngStream } from './stage-random.ts';
 import { GNAT, RUN_BOSS_SECONDS, RUN_END_SECONDS, SWARM_CAPS } from './data/phases.ts';
-import { BILL_CREDIT_BONUS, CARRIER_REPAIR_HULL, LEGACY_BOSS_SECONDS, LEGACY_END_SECONDS, PICKUP_LIMIT,
+import { BILL_CREDIT_BONUS, LEGACY_BOSS_SECONDS, LEGACY_END_SECONDS, PICKUP_LIMIT,
   MAGNET_DROP_CHANCE, REGULAR_SALVAGE_MULTIPLIER, RUN_BEACON_LEAD_SECONDS, SALVAGE_CAPTURE_TICKS,
   SURVIVOR_START_HULL, SURVIVOR_XP_SCALE, WEAPON_FX_LIMIT } from './data/run-balance.ts';
 import { HEAT_TIERS } from './data/meta.ts';
-import { BUFFS, CHESTS, DRAFT_RULES } from './data/items.ts';
+import { CHESTS, DRAFT_RULES } from './data/items.ts';
 import { billXpScale, createBillState, finishBillTick, noteBillKill, noteBillPickup, startBillTick } from './bills.ts';
-import { advanceChestSpawns, collectChest, createChestState, dropCarrierChest, rollChestRewards } from './chests.ts';
+import { chestDefinition, collectChest, createChestState, dropCarrierChest, rollChestRewards } from './chests.ts';
 import { buffTuning } from './loadout.ts';
 import { aceRank, createLegacyRunMetrics, createRunMetrics, draftPool, hangarLoadout, normalizeHeat, normalizeLegacyProfile,
   normalizeProfile, settleRun } from './meta.ts';
 import { applyRunPick, availableEvolutions, banishRunCard, createProgression, evolveWeapon, openRunDraft,
-  rerollRunDraft, rollBonusUpgrade, runXpCost, skipRunDraft, updateRunSlots, type DraftCard } from './progression.ts';
+  rerollRunDraft, rollBonusUpgrade, runStats, runXpCost, skipRunDraft, updateRunSlots, type DraftCard } from './progression.ts';
 import { advanceRangedWeapons } from './ranged-weapons.ts';
 import { advanceSupportWeapons } from './support-weapons.ts';
 import type { SwarmObserver } from './swarm.ts';
-import { advanceSwarmEvent, suppressSwarmEvent } from './swarm-events.ts';
-import { consumeMidbossCue, createMidbossSchedule, finishMidbossEncounter, midbossSpawnsBlocked } from './midboss-schedule.ts';
+import { advanceSwarmEvent } from './swarm-events.ts';
+import { consumeMidbossCue, createMidbossSchedule, finishMidbossEncounter } from './midboss-schedule.ts';
 import { createThreatBudget, trySpendThreat } from './threat-budget.ts';
 import { advancePhasePacing, noteSortieKill } from './sortie-pacing.ts';
 import { playerSpatialPoint, spheresOverlap3d } from './spatial.ts';
 import { advanceSortieMiniboss, settleSortieMiniboss, startSortieMiniboss,
   type SortieBossHooks } from './sortie-bosses.ts';
+import { assignEliteSquadChest, spawnEliteSquad } from './survivor-encounters.ts';
 // --- S7e lane ---
 import { advanceAce, beginAceDefeat, deployAce } from './ace.ts';
 import { ACE } from './data/ace.ts';
@@ -162,9 +163,10 @@ export function chestEvolutions(state: StageState) {
 export function grantBonusUpgrade(state: StageState, rng: { rng: number }): ChestReward | null {
   if (!state.run) return null;
   refreshDraftPool(state);
+  const hullBonus = runStats(state.run).maxHullBonus;
   const card = rollBonusUpgrade(state.run, rng);
-  applyGearEffects(state, card);
-  return { kind: 'upgrade', id: card.id, ...(card.maxLevel && card.nextLevel > card.currentLevel ? { level: card.nextLevel } : {}) };
+  applyGearEffects(state, card, hullBonus);
+  return { kind: 'upgrade', id: card.id, ...(card.nextLevel > card.currentLevel ? { level: card.nextLevel } : {}) };
 }
 
 function refreshDraftPool(state: StageState): void {
@@ -201,9 +203,12 @@ function selectDraft(state: StageState, id: DraftId): void {
   if (!state.draft.includes(id)) return;
   const run = state.run;
   if (run) {
-    const card = run.cards.find(card => card.id === id);
-    if (!card || !applyRunPick(run, card.id)) return;
-    applyGearEffects(state, card);
+    const offer = run.cards.find(card => card.id === id);
+    if (!offer) return;
+    const hullBonus = runStats(run).maxHullBonus;
+    const card = applyRunPick(run, offer.id);
+    if (!card) return;
+    applyGearEffects(state, card, hullBonus);
   } else {
     if (id === 'twin-2') state.twinRank = 2;
     if (id === 'twin-3') state.twinRank = 3;
@@ -214,16 +219,13 @@ function selectDraft(state: StageState, id: DraftId): void {
   finishDraft(state, id);
 }
 
-function applyGearEffects(state: StageState, card: DraftCard): void {
+function applyGearEffects(state: StageState, card: DraftCard, previousHullBonus: number): void {
   const run = state.run!;
-  if (card.id === 'repair') state.hull = Math.min(state.maxHull, state.hull + DRAFT_RULES.repairHull);
-  if (card.variant === 'risky') state.hull -= DRAFT_RULES.riskHull;
-  if (card.id === 'hull-plating') {
-    const before = BUFFS['hull-plating'].levels[card.currentLevel - 1]?.maxHull ?? 0;
-    const after = BUFFS['hull-plating'].levels[card.nextLevel - 1].maxHull;
-    state.maxHull += after - before;
-    state.hull = Math.min(state.maxHull, state.hull + after - before);
-  }
+  const hullGain = runStats(run).maxHullBonus - previousHullBonus;
+  const repair = card.id === 'repair' ? DRAFT_RULES.repairHull : 0;
+  const risk = card.variant === 'risky' ? DRAFT_RULES.riskHull : 0;
+  state.maxHull += hullGain;
+  state.hull = Math.min(state.maxHull, state.hull + hullGain + repair - risk);
   state.twinRank = (run.weaponLevels.twin ?? 1) >= 3 ? 3 : run.weaponLevels.twin === 2 ? 2 : 1;
   state.podRank = (run.weaponLevels.pods ?? 0) >= 2 ? 2 : 1;
 }
@@ -313,7 +315,7 @@ function applyFixture(state: StageState, options: StageOptions, ground: Ground):
     }
   } else if (fixture === 'rear-threat') {
     const p = state.player;
-    state.speed = CRUISE_SPEED;
+    state.speed = playerFlightSpeeds(state.run).cruise;
     state.nextWave = WAVES.length;
     state.enemies.push(makeEnemy(state, p.x - scaleTravel(17), p.z - scaleTravel(62), 2),
       makeEnemy(state, p.x + scaleTravel(16), p.z - scaleTravel(74), 0));
@@ -354,7 +356,7 @@ export function createStage(options: StageOptions = parseStageOptions(''), groun
     killBandTicks: [-1, -1, -1], ...(run ? { killAltitudeTicks: [] } : {}),
     ejectorUsed: false, summary: null, phaseNotice: null, bills: createBillState(), lastHitTick: -1,
     ...(run ? { phaseRepairMask: 0, threatBudget: createThreatBudget(), midbossSchedule: createMidbossSchedule() } : {}),
-    chests: createChestState(), chestReveal: null,
+    chests: createChestState(!survivor), chestReveal: null,
     swarmCap: (options.mobile ?? options.touch) ? SWARM_CAPS.mobile : SWARM_CAPS.desktop,
     aceRank: rank,
     heat: daily ? 0 : normalizeHeat(options.heat),
@@ -372,7 +374,7 @@ export function createStage(options: StageOptions = parseStageOptions(''), groun
     xp: 0, xpRemainder: 0, level: 1, kills: 0, salvage: 0, salvageBands: [0, 0, 0],
     draft: [], picks: [], graceUntil: 0, boostRelease: false, twinRank: 1, podRank: 1, twinDamage: 1, podDamage: 1,
     twinAt: 0, strafeAt: 0, podsAt: 0, score: 0, enemies: [], pickups: [], shots: [], effects: [], boss: null,
-    ...(run ? { sortieBoss: null, sortieLullUntil: 0, midbossSchedule: createMidbossSchedule() } : {}), lock: null,
+    ...(run ? { sortieBoss: null, midbossSchedule: createMidbossSchedule() } : {}), lock: null,
     wrongLayer: null, altitudeHint: null,
   };
   applyFixture(state, options, ground);
@@ -472,6 +474,7 @@ function reverseHeading(state: StageState, entryYaw: number): void {
 
 function fly(state: StageState, input: StageInput, ground: Ground, grace: boolean, controlled: boolean): void {
   const p = state.player, maneuver = state.maneuver, roll = state.roll;
+  const speeds = playerFlightSpeeds(state.run);
   const ceiling = flightCeiling(ground(p.x, p.z), !!state.run);
   if (!input.boost) state.boostRelease = false;
   const boostHeld = controlled && !grace && !!input.boost && !state.boostRelease;
@@ -485,13 +488,14 @@ function fly(state: StageState, input: StageInput, ground: Ground, grace: boolea
   let skimOnExit = false;
   if (maneuver && !controlled) {
     const motion = advanceManeuver(maneuver);
-    state.speed = motion.speed;
+    const travelScale = speeds.cruise / CRUISE_SPEED;
+    state.speed = motion.speed * travelScale;
     p.pitch = 0;
     p.bank = 0;
     if (p.bankDrive) p.bankDrive = 0;
     const fx = Math.sin(maneuver.yaw), fz = Math.cos(maneuver.yaw);
-    p.x += fx * motion.distance + fz * motion.slide;
-    p.z += fz * motion.distance - fx * motion.slide;
+    p.x += (fx * motion.distance + fz * motion.slide) * travelScale;
+    p.z += (fz * motion.distance - fx * motion.slide) * travelScale;
     altitude = motion.altitude;
     if (motion.reverse) {
       skimOnExit = !!maneuver.skimExit;
@@ -518,7 +522,7 @@ function fly(state: StageState, input: StageInput, ground: Ground, grace: boolea
       const command = climb * pitchLimitScale(climb, p.altitude, floor, ceiling);
       p.pitch = advancePitch(p.pitch, command, STEP);
     }
-    const thrust = state.boosting ? boostAirspeed(state.boostTicks) : CRUISE_SPEED * (1 + turnExitBurst(state));
+    const thrust = state.boosting ? boostAirspeed(state.boostTicks, speeds) : speeds.cruise * (1 + turnExitBurst(state));
     state.speed = thrust * bankThrustFactor(p.bank, turn);
     if (!maneuver && !roll) state.speed *= pitchSpeedFactor(p.pitch);
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
@@ -768,6 +772,7 @@ function advanceSalvage(state: StageState, ground: Ground, events: CombatEvents 
   for (const enemy of state.enemies) {
     if (enemy.sortieBoss) settleSortieMiniboss(state, enemy, sortieHooks, events);
     if (!enemy.shotDown) continue;
+    if (enemy.eliteSquad) assignEliteSquadChest(state, enemy);
     const chest = enemy.carrier && CHESTS.find(chest => chest.id === enemy.carrier);
     const xp = chest ? chest.carrierXp : enemy.kind === 'gnat' ? (enemy.gnatVariant === 'armored' ? GNAT.armored.xp : GNAT.xp)
       : ENEMY_KINDS[enemy.kind].xp * (state.run ? REGULAR_SALVAGE_MULTIPLIER : 1);
@@ -790,7 +795,7 @@ function advanceSalvage(state: StageState, ground: Ground, events: CombatEvents 
     state.effects.push({ kind: 'burst', x: enemy.x, z: enemy.z, alt: enemy.alt, life: 0.42 });
     if (enemy.kind === 'gnat') gnatBursts.add(state.effects[state.effects.length - 1]);
     events?.destroyed?.(enemy.kind, !!enemy.carrier, enemy.id, { x: enemy.x, z: enemy.z, alt: enemy.alt }, state.tick,
-      formationIdForDefeat(enemy), enemy.kind === 'aegis' || enemy.gnatVariant === 'armored');
+      formationIdForDefeat(enemy), enemy.kind === 'aegis' || !!enemy.eliteSquad || enemy.gnatVariant === 'armored');
   }
   if (state.run) mergeSalvage(state);
   state.enemies = state.enemies.filter(enemy => enemy.hp > 0);
@@ -989,16 +994,13 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
     trimEscorts(state);
     if (state.run) events?.aceArrival?.();
   }
-  startSortieMiniboss(state, ground, sortieHooks);
   if (state.run) {
+    startSortieMiniboss(state, ground, sortieHooks);
+    spawnEliteSquad(state, ground);
     updateRunSlots(state.run, state.tick, !!state.boss);
-    advanceChestSpawns(state, ground, ['first-evolution', 'second-evolution']);
-    const suppressFormations = midbossSpawnsBlocked(state)
-      || state.sortieBoss?.outcome === null || state.tick < (state.sortieLullUntil ?? 0);
-    if (suppressFormations) suppressSwarmEvent(state);
-    else if (!advanceSwarmEvent(state, ground, observeSwarm)) {
-      if (!advancePhaseDirector(state, ground)) advancePhaseSpawns(state, ground, observeSwarm);
-    }
+    advancePhaseDirector(state, ground);
+    const ringActive = advanceSwarmEvent(state, ground, observeSwarm);
+    advancePhaseSpawns(state, ground, observeSwarm, ringActive);
   } else {
     const wave = WAVES[state.nextWave];
     if (wave && state.tick >= wave.time * TICKS_PER_SECOND - WAVE_FLY_IN_TICKS) {
@@ -1044,9 +1046,9 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
     for (const enemy of state.enemies) {
       const contact = state.run ? spheresOverlap3d(playerSpatialPoint(p), 0, enemy, BODY_RADIUS)
         : inBand(enemy.alt, p.altitude) && Math.hypot(enemy.x - p.x, enemy.z - p.z) < BODY_RADIUS;
-      if (enemy.hp && !enemy.entry && isBodyHazard(enemy) && contact) {
-        hurtPlayer(state, enemy, events, enemy.gnatVariant === 'sting' ? GNAT.sting.contactDamage : undefined);
-        if (!enemy.carrier) enemy.hp = 0;
+      if (enemy.hp && !enemy.entry && isBodyHazard(enemy, !!state.run) && contact) {
+        hurtPlayer(state, enemy, events, enemyContactDamage(enemy, !!state.run));
+        if (!enemy.carrier && !enemy.eliteSquad) enemy.hp = 0;
       }
     }
   }
@@ -1064,7 +1066,7 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   const cost = requiredXp(state.level, !!state.run);
   if (!state.hull) finish(state, 'lost');
   else if (state.run && (state.chestReveal || collectChest(state))) {
-    if (state.chests.offer) state.hull = Math.min(state.maxHull, state.hull + CARRIER_REPAIR_HULL);
+    if (state.chests.offer) state.hull = Math.min(state.maxHull, state.hull + chestDefinition(state.chests.offer).heal);
     state.phase = 'chest';
     state.resultPending = outcome;
     state.boosting = false;

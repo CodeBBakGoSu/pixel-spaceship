@@ -2,12 +2,13 @@
 [data-family="ordnance"] { --gear-family: #ff9d9c; }
 [data-family="energy"] { --gear-family: #83dfff; }
 [data-family="buff"] { --gear-family: #9aecc6; }
+[data-family="stat"] { --gear-family: #b9ea99; }
 [data-family="supply"] { --gear-family: #efd087; }
 
 .experience .draft-card { width: min(788px, calc(100% - 36px)); }
 .draft-card .draft-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .draft-options .loadout-draft-option {
-  --draft-plate: var(--gear-family);
+  --draft-plate: var(--draft-category, var(--gear-family));
   position: relative;
   display: flex;
   min-width: 0;
@@ -20,6 +21,10 @@
   color: #e9f4f2;
   touch-action: manipulation;
 }
+.loadout-draft-option[data-category="new-weapon"] { --draft-category: #83e6f1; }
+.loadout-draft-option[data-category="weapon-upgrade"] { --draft-category: #ffb77b; }
+.loadout-draft-option[data-category="stat"] { --draft-category: #b9ea99; }
+.loadout-draft-option[data-category="buff"] { --draft-category: #d8bbff; }
 .draft-options .loadout-draft-option[hidden] { display: none; }
 .draft-options .loadout-draft-option[data-variant="overcharged"] { --draft-plate: #c3a2ff; }
 .draft-options .loadout-draft-option[data-variant="risky"] { --draft-plate: #f68987; }
@@ -70,6 +75,7 @@
   color: var(--gear-family);
   font: 9px/1.15 var(--game-font);
 }
+.loadout-draft-tags .loadout-draft-category { color: var(--draft-category, var(--gear-family)); }
 .loadout-draft-tags .loadout-draft-rarity { color: var(--draft-plate); }
 .loadout-draft-tags .loadout-draft-evolution { color: #ffe295; }
 .loadout-draft-tags .loadout-draft-pair { color: #ddd49e; }

@@ -1,8 +1,9 @@
 import { FLIGHT_SURFACE } from './data/flight-world.ts';
 import { ROLLS } from './data/roll.ts';
-import { BOOST_SPEED, CRUISE_SPEED } from './flight.ts';
+import { playerFlightSpeeds } from './flight.ts';
 import { cloudFixturePoint } from './flight-atmosphere.ts';
 import type { CombatEvents } from './hostile-events.ts';
+import { runStats } from './progression.ts';
 import { LANDMARKS } from './reach.ts';
 import { stepStage } from './stage.ts';
 import { clamp } from './stage-combat.ts';
@@ -16,12 +17,12 @@ export function isFlightFixture(name: string | null): boolean {
 export function primeFlightFixture(state: StageState, query: URLSearchParams, ground: Ground, events?: CombatEvents): void {
   const fixture = query.get('fixture');
   const { player: p } = state;
+  const speeds = playerFlightSpeeds(state.run);
   Object.assign(p, { x: -128, z: -320, yaw: 0, bank: 0, altitude: 110 });
   state.tick = 317 * 60;
-  state.speed = CRUISE_SPEED;
+  state.speed = speeds.cruise;
   state.level = 14;
   state.xp = 15;
-  state.hull = 7;
   state.boost = 0.82;
   if (state.run) {
     state.run.weaponSlots = 4;
@@ -32,13 +33,15 @@ export function primeFlightFixture(state: StageState, query: URLSearchParams, gr
       primeIonWake(state);
     }
   }
+  state.maxHull += runStats(state.run).maxHullBonus;
+  state.hull = Math.round(state.maxHull * 0.7);
   if (fixture === 'bank') {
     const bank = Number(query.get('bank') ?? 1.5);
     p.bank = Number.isFinite(bank) ? clamp(bank, -1.5, 1.5) : 1.5;
   } else if (fixture === 'boost' || fixture === 'trails') {
     state.boosting = true;
     state.boostTicks = 32;
-    state.speed = BOOST_SPEED;
+    state.speed = speeds.boost;
     if (fixture === 'trails') p.bank = 1.12;
   } else if (fixture === 'low') {
     const land = query.get('surface') === 'land';

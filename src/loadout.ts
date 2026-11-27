@@ -1,5 +1,6 @@
-import { BUFFS, DRAFT_RULES, FAMILIES, WEAPON_IDS, WEAPONS, type BuffId, type WeaponId } from './data/items.ts';
+import { BUFFS, EVOLUTIONS, FAMILIES, WEAPON_IDS, WEAPONS, type BuffId, type WeaponId } from './data/items.ts';
 import { ECHO_RATE_BONUS } from './data/run-balance.ts';
+import { runStats } from './progression.ts';
 import { HIT_WINDOW } from './stage-combat.ts';
 import { random } from './stage-random.ts';
 import type { StageState } from './stage-types.ts';
@@ -17,8 +18,9 @@ function weaponRankScale(state: StageState, weapon: WeaponId, key: 'damageScale'
 
 export function weaponDamage(state: StageState, weapon: WeaponId, base: number): number {
   if (!state.run) return base;
-  return base * weaponRankScale(state, weapon, 'damageScale') * (1 + state.run.damageUpgrades * DRAFT_RULES.damagePerUpgrade)
-    * (familyBonus(state, weapon)?.damageScale ?? 1);
+  const evolution = state.run.evolutions[weapon] ? EVOLUTIONS[weapon].damageScale : 1;
+  return base * weaponRankScale(state, weapon, 'damageScale') * runStats(state.run).atk
+    * (familyBonus(state, weapon)?.damageScale ?? 1) * evolution;
 }
 
 type FamilyBonus = { count: number; damageScale: number; pierce?: number; radiusScale?: number; cooldownScale?: number };
@@ -60,9 +62,12 @@ function echoInterval(state: StageState, ticks: number): number {
 }
 
 export function weaponCooldown(state: StageState, weapon: WeaponId, base: number): number {
+  if (!state.run) return Math.max(1, Math.round(base));
+  const evolution = state.run.evolutions[weapon] ? EVOLUTIONS[weapon].cooldownScale : 1;
   const ordnance = weapon === 'phoenix' ? buffTuning(state, 'flare-bay') : weapon === 'bomb-bay' ? buffTuning(state, 'ordnance-rack') : null;
   const ticks = base * (ordnance?.cooldownScale ?? 1) * weaponRankScale(state, weapon, 'cooldownScale')
-    * (buffTuning(state, 'capacitor')?.cooldownScale ?? 1) * (familyBonus(state, weapon)?.cooldownScale ?? 1);
+    * (buffTuning(state, 'capacitor')?.cooldownScale ?? 1) * (familyBonus(state, weapon)?.cooldownScale ?? 1)
+    * runStats(state.run).aspd * evolution;
   return Math.max(1, Math.round(weapon === 'twin' ? ticks : echoInterval(state, ticks)));
 }
 

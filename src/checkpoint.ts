@@ -1,10 +1,14 @@
 import { normalizeMetrics } from './meta.ts';
-import { deployAce } from './ace.ts';
-import { PHASES, RUN_BOSS_SECONDS } from './data/phases.ts';
-import { PHASE_REPAIR_SECONDS } from './data/run-balance.ts';
+import { aceHull, deployAce } from './ace.ts';
+import { ACE } from './data/ace.ts';
+import { GNAT, PHASES, PHASE_SECONDS, RUN_BOSS_SECONDS } from './data/phases.ts';
+import { PHASE_REPAIR_SECONDS, SURVIVOR_START_HULL } from './data/run-balance.ts';
 import { TICKS_PER_SECOND } from './stage-combat.ts';
 import { BANDS } from './bands.ts';
-import { BILLS } from './data/items.ts';
+import { BILLS, DRAFT_RULES, STAT_UPGRADES } from './data/items.ts';
+import { HANGAR, HEAT_TIERS } from './data/meta.ts';
+import { ENEMY_KINDS, SURVIVOR_ENEMY_STATS, survivorEnemyHull } from './enemy-kinds.ts';
+import { openRunDraft, runStats } from './progression.ts';
 import { rngStream } from './stage-random.ts';
 import type { Ground, StageState } from './stage-types.ts';
 import { restoreWorldState } from './stage.ts';
@@ -14,12 +18,63 @@ import { createPhaseDirectorAtTick } from './phase-director.ts';
 import { createThreatBudget } from './threat-budget.ts';
 
 export const CHECKPOINT_KEY = 'aster-wing.checkpoint.v1';
-const VERSION = 2;
+const VERSION = 3;
 const phaseStarts = new Set(PHASES.slice(1).map(phase => phase.starts * TICKS_PER_SECOND));
 
 function migrateIonCooldown(target: { ionReadyAt?: number | [number, number, number] }): void {
   const readyAt = target.ionReadyAt;
   if (typeof readyAt === 'number') target.ionReadyAt = [readyAt, readyAt, readyAt];
+}
+
+function rescaleHull(hull: number, before: number, after: number): number {
+  return hull > 0 ? Math.max(1, Math.round(after * Math.min(1, hull / before))) : 0;
+}
+
+function migrateCombatBalance(state: StageState): void {
+  const run = state.run! as NonNullable<StageState['run']> & { damageUpgrades?: number };
+  const attack = STAT_UPGRADES['stat-atk'];
+  const stacks = Math.min(attack.maxLevel, Math.round((run.damageUpgrades ?? 0) * 0.05 / attack.perLevel));
+  run.statLevels = stacks > 0 ? { 'stat-atk': stacks } : {};
+  delete run.damageUpgrades;
+  state.hangar.hull *= HANGAR.hull.perLevel;
+  const maxHull = SURVIVOR_START_HULL + state.hangar.hull + runStats(run).maxHullBonus;
+  state.hull = rescaleHull(state.hull, state.maxHull, maxHull);
+  state.maxHull = maxHull;
+
+  if (state.phase === 'draft') {
+    run.cards = [];
+    state.draft = openRunDraft(run, state.hull > DRAFT_RULES.riskHull).map(card => card.id);
+  }
+  for (const reward of state.chestReveal ?? []) {
+    if (reward.kind === 'upgrade' && String(reward.id) === 'damage') {
+      reward.id = 'stat-atk';
+      reward.level = stacks;
+    }
+  }
+  delete (state.chests as { next?: number }).next;
+  state.midbossSchedule = createMidbossScheduleAtTick(state.tick);
+
+  const heat = HEAT_TIERS[state.heat];
+  for (const enemy of state.enemies) {
+    const seconds = (enemy.entry?.startedAt ?? state.tick - 1) / TICKS_PER_SECOND;
+    const armored = enemy.gnatVariant === 'armored';
+    const oldScale = 1.12 ** Math.min(3, Math.floor(seconds / PHASE_SECONDS));
+    const before = enemy.maxHp ?? (enemy.kind === 'gnat' ? (armored ? GNAT.armored.hp : GNAT.hp)
+      : Math.round(ENEMY_KINDS[enemy.kind].hp * oldScale * heat.armorScale));
+    const after = survivorEnemyHull(enemy.kind, seconds, state.heat, enemy.gnatVariant);
+    enemy.hp = rescaleHull(enemy.hp, before, after);
+    if (enemy.maxHp !== undefined) enemy.maxHp = after;
+  }
+  for (const shot of state.shots) {
+    if (shot.kind === 'hostile') {
+      shot.damage = shot.hostileKind ? ACE.survivors.shotDamage : SURVIVOR_ENEMY_STATS.patrol.shot;
+    }
+  }
+  if (state.boss?.kind === 'ace') {
+    const after = aceHull(state);
+    state.boss.hp = rescaleHull(state.boss.hp, state.boss.maxHp, after);
+    state.boss.maxHp = after;
+  }
 }
 
 export function encodeCheckpoint(state: StageState): string | null {
@@ -32,14 +87,20 @@ export function decodeCheckpoint(raw: string | null, ground?: Ground): StageStat
   if (!raw) return null;
   try {
     const { version, state } = JSON.parse(raw) as { version: number; state?: StageState };
-    if ((version !== 1 && version !== VERSION) || !state || state.summary !== null || !phaseStarts.has(state.tick)) return null;
+    if ((version !== 1 && version !== 2 && version !== VERSION)
+      || !state || state.summary !== null || !phaseStarts.has(state.tick)) return null;
     if (state.phase !== 'playing' && state.phase !== 'draft' && state.phase !== 'chest') return null;
     if (state.run && state.streams && !state.streams.magnetDrop) state.streams.magnetDrop = rngStream(state.seed, 'magnet-drop');
     if (!state.run?.weaponLevels || !state.run.buffLevels || !state.run.evolutions || !state.run.draftRng
       || !state.streams?.spawn || !state.streams.chest || !state.streams.bills || !state.streams.combat || !state.streams.magnetDrop
       || !state.profile || !state.bills || !state.chests || !state.player || !state.arena
       || ![state.enemies, state.shots, state.pickups, state.effects, state.draft, state.picks].every(Array.isArray)
-      || ![state.seed, state.rng, state.player.x, state.player.z, state.player.altitude, state.hull, state.level].every(Number.isFinite)) return null;
+      || ![state.seed, state.rng, state.player.x, state.player.z, state.player.altitude, state.hull, state.maxHull, state.level]
+        .every(Number.isFinite) || state.maxHull <= 0) return null;
+    if (!state.run.statLevels) {
+      if (version === VERSION) return null;
+      migrateCombatBalance(state);
+    }
     if (state.player.pitch === undefined) state.player.pitch = 0;
     else if (!Number.isFinite(state.player.pitch)) return null;
     state.profile.metrics = normalizeMetrics(state.profile.metrics);

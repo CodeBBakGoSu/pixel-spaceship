@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUFF_IDS, EVOLUTIONS, OVERFLOW_IDS, WEAPON_IDS } from '../src/data/items.ts';
+import { BUFF_IDS, EVOLUTIONS, OVERFLOW_IDS, STAT_IDS, WEAPON_IDS } from '../src/data/items.ts';
 import { GEAR_ICON_IDS, gearIconPixels } from '../src/gear-icons.ts';
 
-test('the icon registry covers all gear, evolutions, draft overflow and reward badges', () => {
-  const required = [...WEAPON_IDS, ...BUFF_IDS, ...OVERFLOW_IDS,
+test('the icon registry covers gear, stats, evolutions, supplies and reward badges', () => {
+  const required = [...WEAPON_IDS, ...BUFF_IDS, ...STAT_IDS, ...OVERFLOW_IDS,
     ...Object.values(EVOLUTIONS).map(recipe => recipe.id),
     'chest', 'bill', 'locked', 'set-ballistic', 'set-ordnance', 'set-energy'];
   assert.deepEqual(GEAR_ICON_IDS.toSorted(), required.toSorted());

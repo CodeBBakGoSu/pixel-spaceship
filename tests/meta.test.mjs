@@ -76,7 +76,7 @@ test('purchases validate rank, credit, and the eight bounded hangar upgrades', (
   }
   assert.deepEqual(advanced.upgrades, {});
   assert.deepEqual(hangarLoadout(upgraded), {
-    hull: 3, rerolls: 3, banishes: 2, skips: 2, magnetScale: 1.2, xpScale: 1.15, creditScale: 1.5, ejector: true,
+    hull: 30, rerolls: 3, banishes: 2, skips: 2, magnetScale: 1.2, xpScale: 1.15, creditScale: 1.5, ejector: true,
   });
   assert.deepEqual(hangarLoadout(upgraded, true), hangarLoadout(createProfile()));
 });

@@ -616,10 +616,11 @@ function drawWeapons(c: Context, r: Rect, weapons: WeaponReadout, level: number,
 }
 
 function drawProgress(c: Context, r: Rect, state: StageState, compact: boolean, font: string, scale: number, t: Translate): void {
-  const cost = requiredXp(state.level, !!state.run);
+  const cost = requiredXp(state.level, false);
   const xp = cost === null ? t('hud.xpFull') : `${Math.min(state.xp, cost)}/${cost}`;
   const level = `${t('hud.level', { level: state.level })}  ${xp}`;
-  const clock = `${hudTimer(state)}  ${t(hudPhaseKey(state))}`;
+  const phase = hudPhaseKey(state);
+  const clock = phase ? `${hudTimer(state)}  ${t(phase)}` : hudTimer(state);
   const center = r.x + r.width / 2, short = r.height < 40;
   const size = compact ? 9 : Math.round(12 * scale);
   if (short) {
@@ -883,11 +884,12 @@ export class CockpitDisplay {
     const podLevel = state.run ? state.run.weaponLevels.pods ?? 0 : state.podRank;
     const weapon = (((state.run?.weaponLevels['bomb-bay'] ?? 0) * 8 + (state.run?.weaponLevels.phoenix ?? 0)) * 8 + podLevel) * 8 + gunLevel;
     const second = Math.floor(state.tick / TICKS_PER_SECOND), duration = endTick(state);
-    if (weapon !== this.lastWeapon || flicker !== this.lastFlicker || state.level !== this.lastLevel
-      || state.xp !== this.lastXp || second !== this.lastSecond || duration !== this.lastDuration) {
+    const progressChanged = !state.run && (state.level !== this.lastLevel || state.xp !== this.lastXp
+      || second !== this.lastSecond || duration !== this.lastDuration);
+    if (weapon !== this.lastWeapon || flicker !== this.lastFlicker || progressChanged) {
       if (!this.weapons.has(weapon)) this.cacheWeapons(layout, weapon, state, t);
       blitPlate(c, weapons, this.weapons.get(weapon)!);
-      drawProgress(c, weapons, state, layout.compact, this.font, layout.panelScale, t);
+      if (!state.run) drawProgress(c, weapons, state, layout.compact, this.font, layout.panelScale, t);
       this.lastWeapon = weapon;
       this.lastLevel = state.level;
       this.lastXp = state.xp;
@@ -903,7 +905,7 @@ export class CockpitDisplay {
   }
 
   private drawHull(state: StageState, elapsed: number, t: Translate, compact: boolean, scale: number): void {
-    const tone = hudHullTone(state.hull), shield = shieldActive(state);
+    const tone = hudHullTone(state), shield = shieldActive(state);
     const dim = tone === 'critical' && !this.reducedMotion.matches && Math.floor(elapsed * 3) % 2 === 1;
     if (state.hull === this.lastHull && state.maxHull === this.lastMaxHull && shield === this.lastShield && dim === this.lastHullDim) return;
     this.lastHull = state.hull;

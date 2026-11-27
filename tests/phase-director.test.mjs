@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PHASES } from '../src/data/phases.ts';
-import { advancePhaseDirector } from '../src/phase-director.ts';
+import { ACE_ESCORT_CLEAR_TICK, advancePhaseDirector } from '../src/phase-director.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { advanceEnemies, makeEnemy } from '../src/stage-enemies.ts';
 
@@ -31,8 +31,8 @@ test('four new enemy types have deterministic isolated introductions and the lat
   state.phaseDirector.intro = 4;
   state.tick = tick(360);
   advancePhaseDirector(state, ground);
-  const crosswing = state.enemies.filter(enemy => enemy.kind === 'crosswing' && enemy.leaveAt === tick(400) - 1);
-  const twin = state.enemies.find(enemy => enemy.kind === 'twin-chaser' && enemy.leaveAt === tick(400) - 1);
+  const crosswing = state.enemies.filter(enemy => enemy.kind === 'crosswing' && enemy.leaveAt === tick(390) - 1);
+  const twin = state.enemies.find(enemy => enemy.kind === 'twin-chaser' && enemy.leaveAt === tick(390) - 1);
   assert.equal(crosswing.length, 2);
   assert.ok(twin);
   assert.equal(twin.maneuverAt - crosswing[0].maneuverAt, 78);
@@ -50,9 +50,14 @@ test('four new enemy types have deterministic isolated introductions and the lat
   state.tick = tick(480);
   advancePhaseDirector(state, ground);
   assert.equal(state.nextId, nextIdAtAce);
-  state.tick = tick(540);
+  state.tick = ACE_ESCORT_CLEAR_TICK;
   advancePhaseDirector(state, ground);
   assert.equal(state.enemies.some(enemy => enemy.hp > 0), false);
+  const secondMinute = makeEnemy(state, 0, 100, 1, 'patrol');
+  state.enemies.push(secondMinute);
+  state.tick = tick(540);
+  advancePhaseDirector(state, ground);
+  assert.ok(state.enemies.includes(secondMinute));
 });
 
 test('restarting a sortie clears the old director and allows the new introduction schedule', () => {
@@ -76,7 +81,7 @@ test('escorts advance along their clear-out heading at the eight-minute boundary
   const escort = makeEnemy(state, 0, 0, 1, 'aegis');
   state.enemies.push(escort);
   advancePhaseDirector(state, ground);
-  assert.equal(escort.leaveAt, tick(540));
+  assert.equal(escort.leaveAt, tick(492));
   assert.ok(Number.isFinite(escort.escortClearYaw));
   const before = { x: escort.x, z: escort.z };
   advanceEnemies(state, ground);

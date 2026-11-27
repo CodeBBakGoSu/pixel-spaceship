@@ -81,9 +81,14 @@ function cardValue(card: DraftCard, state: StageState): number {
   const run = state.run;
   if (!run) return 0;
   const missing = state.maxHull - state.hull;
-  if (id === 'repair') return missing >= DRAFT_RULES.repairHull ? BOT_POLICY.repairValue + missing * BOT_POLICY.missingHullValue : missing;
-  if (id === 'damage' && currentLevel === DRAFT_RULES.maxDamageUpgrades) return BOT_DRAFT_VALUES.credits;
+  if (id === 'repair') {
+    const value = Math.min(missing / DRAFT_RULES.repairHull, 1) * BOT_POLICY.repairValue;
+    return value + missing * BOT_POLICY.missingHullValue;
+  }
   let score = BOT_DRAFT_VALUES[id] + (nextLevel - currentLevel) * BOT_POLICY.levelValue;
+  if (id === 'stat-hp' || id === 'hull-plating') {
+    score += Math.min(missing, DRAFT_RULES.repairHull) * BOT_POLICY.missingHullValue;
+  }
   if (card.pairHint) score += BOT_POLICY.pairBonus;
   if (isWeaponId(id)) {
     const equipped = WEAPON_IDS.filter(weapon => run.weaponLevels[weapon]);

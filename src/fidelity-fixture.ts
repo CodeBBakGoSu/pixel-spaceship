@@ -1,4 +1,4 @@
-import { CRUISE_SPEED } from './flight.ts';
+import { playerFlightSpeeds } from './flight.ts';
 import { ENEMY_KINDS, type EnemyKind } from './enemy-kinds.ts';
 import { nearestBand } from './maneuvers.ts';
 import { makeEnemy } from './stage-enemies.ts';
@@ -7,12 +7,13 @@ import type { StageState } from './stage-types.ts';
 /** Frozen comparison pose for the same framing in TOP, CHASE and the rear mirror. */
 export function primeFidelityFixture(state: StageState, query: URLSearchParams): void {
   const { player } = state;
+  const { cruise } = playerFlightSpeeds(state.run);
   Object.assign(player, { x: -128, z: -320, altitude: 110, yaw: 0,
-    bank: state.view === 'chase' ? 0.19 : 0, vx: 0, vz: CRUISE_SPEED });
+    bank: state.view === 'chase' ? 0.19 : 0, vx: 0, vz: cruise });
   state.tick = 317 * 60;
-  state.speed = CRUISE_SPEED;
+  state.speed = cruise;
   state.boost = 0.82;
-  state.hull = 7;
+  state.hull = Math.round(state.maxHull * 0.7);
   state.level = 14;
   state.xp = 15;
   if (state.run) state.run.weaponLevels = { twin: 2, seeker: 1, pods: 2 };

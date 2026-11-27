@@ -23,14 +23,15 @@ function contact(state, x, z, band = 1) {
   return enemy;
 }
 
-test('Aurora Gatling keeps its six-bolt fan and strafe targets at continuous heights', () => {
+test('Aurora Gatling adds continuous-height strafes to the five-bolt fan', () => {
   const state = start();
   evolve(state, 'twin', 'aurora-gatling');
   const high = contact(state, 0, 55);
+  const initialHp = high.hp;
   high.alt = state.player.altitude + 18;
   acquireAndFire(state);
   const flat = state.shots.filter(shot => shot.kind === 'twin');
-  assert.equal(flat.length, 6);
+  assert.equal(flat.length, 5);
   assert.ok(flat.every(shot => shot.aurora));
   assert.ok(new Set(flat.map(shot => shot.vx)).size > 1);
   const strafe = state.shots.filter(shot => shot.kind === 'strafe');
@@ -40,7 +41,7 @@ test('Aurora Gatling keeps its six-bolt fan and strafe targets at continuous hei
     state.tick++;
     advanceShots(state, sea);
   }
-  assert.ok(high.hp < 4);
+  assert.ok(high.hp < initialHp);
 
 });
 
@@ -60,12 +61,13 @@ test('Aegis Halo deals same-height contact damage, replaces pod fire and blocks 
   const state = start();
   evolve(state, 'pods', 'aegis-halo');
   const touching = contact(state, scaleTravel(19), 0), otherBand = contact(state, scaleTravel(-19), 0, 2);
+  const initialHp = touching.hp;
   const verticalOnly = contact(state, 0, 0);
   verticalOnly.alt = state.player.altitude + CLOSE_EVOLUTIONS.aegis.radius;
   advanceSupportWeapons(state, sea);
-  assert.ok(touching.hp < 4);
-  assert.equal(otherBand.hp, 4);
-  assert.equal(verticalOnly.hp, 4);
+  assert.ok(touching.hp < initialHp);
+  assert.equal(otherBand.hp, initialHp);
+  assert.equal(verticalOnly.hp, initialHp);
   acquireAndFire(state);
   assert.ok(!state.shots.some(shot => shot.kind === 'pods'));
   const p = state.player;
@@ -85,17 +87,18 @@ test('Plasma Ribbon preserves an eight-second wall and pulses in its own band', 
   const state = start();
   evolve(state, 'ion', 'plasma-ribbon');
   const near = contact(state, 0, scaleTravel(-9)), above = contact(state, 0, scaleTravel(-9), 2);
+  const initialHp = near.hp;
   state.tick = 1;
   advanceSupportWeapons(state, sea);
   assert.equal(state.ionWake[0].until - state.tick, 480);
-  const damage = 4 - near.hp;
+  const damage = initialHp - near.hp;
   assert.ok(damage > 0);
-  assert.equal(above.hp, 4);
+  assert.equal(above.hp, initialHp);
   advanceSupportWeapons(state, sea);
-  assert.equal(near.hp, 4 - damage);
+  assert.equal(near.hp, initialHp - damage);
   state.tick = near.ionReadyAt[0];
   advanceSupportWeapons(state, sea);
-  assert.ok(near.hp < 4 - damage);
+  assert.ok(near.hp < initialHp - damage);
 });
 
 test('Collector Swarm requests timed salvage capture without moving or collecting the orb itself', () => {

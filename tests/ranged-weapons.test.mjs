@@ -12,6 +12,7 @@ import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 
 const ground = () => 35;
 const [low, mid, high] = BANDS;
+const targetHull = 120;
 const setup = (weapon, level = 1, alt = mid) => {
   const state = createStage(parseStageOptions('?mode=survivors&t=0&seed=23'), ground);
   state.run.weaponLevels = { [weapon]: level };
@@ -20,7 +21,7 @@ const setup = (weapon, level = 1, alt = mid) => {
 };
 const contact = (state, x, z, alt = mid) => {
   const enemy = makeEnemy(state, x, z, 1, 'patrol', alt - mid);
-  enemy.hp = 12;
+  enemy.hp = targetHull;
   state.enemies.push(enemy);
   return enemy;
 };
@@ -59,8 +60,8 @@ test('Seeker acquires a target beyond its former altitude window using 3D range'
   assert.equal(state.shots.length, 3);
   assert.ok(state.shots.every(shot => shot.kind === 'seeker' && shot.targetId === target.id));
   projectiles(state, 125);
-  assert.ok(target.hp < 12);
-  assert.equal(distant.hp, 12);
+  assert.ok(target.hp < targetHull);
+  assert.equal(distant.hp, targetHull);
 });
 
 test('Seeker can line up a close target on an adjacent band', () => {
@@ -68,7 +69,7 @@ test('Seeker can line up a close target on an adjacent band', () => {
   const adjacent = contact(state, 0, 60, low + 10);
   advanceRangedWeapons(state, ground);
   projectiles(state, 125);
-  assert.ok(adjacent.hp < 12);
+  assert.ok(adjacent.hp < targetHull);
 });
 
 test('Seeker acquires and hits a continuous-height target inside its 3D cone, but ignores one outside it', () => {
@@ -78,7 +79,7 @@ test('Seeker acquires and hits a continuous-height target inside its 3D cone, bu
   assert.ok(aligned.shots.length > 0);
   assert.ok(aligned.shots.every(shot => shot.targetId === elevated.id));
   projectiles(aligned, 125);
-  assert.ok(elevated.hp < 12);
+  assert.ok(elevated.hp < targetHull);
 
   const outside = setup('seeker', 1, mid);
   contact(outside, 0, 30, mid + 85);
@@ -143,7 +144,7 @@ test('Seeker level five carries six larger blasts and triggers one separate loop
   const splash = contact(state, scaleTravel(14), target.z - 5);
   Object.assign(first, { x: 0, z: target.z - 5 });
   advanceRangedShot(state, first, ground);
-  assert.ok(splash.hp < 12);
+  assert.ok(splash.hp < targetHull);
 });
 
 test('Rail charges for 54 ticks, pierces a line, and ends against intervening terrain', () => {
@@ -158,13 +159,13 @@ test('Rail charges for 54 ticks, pierces a line, and ends against intervening te
   assert.ok(state.weaponFx.some(effect => effect.kind === 'rail-charge'));
   state.tick = 53;
   advanceRangedWeapons(state, terrain);
-  assert.equal(one.hp, 12);
+  assert.equal(one.hp, targetHull);
   state.tick++;
   advanceRangedWeapons(state, terrain);
-  assert.equal(one.hp, 9);
-  assert.equal(two.hp, 9);
-  assert.equal(wrongHeight.hp, 12);
-  assert.equal(behindWall.hp, 12);
+  assert.equal(one.hp, targetHull - 32);
+  assert.equal(two.hp, targetHull - 32);
+  assert.equal(wrongHeight.hp, targetHull);
+  assert.equal(behindWall.hp, targetHull);
   assert.equal(state.weaponFireAt.rail, 54 + 144);
 });
 
@@ -176,9 +177,9 @@ test('Rail level five widens one actual-altitude beam without bridging distant h
   advanceRangedWeapons(state, ground);
   state.tick = 54;
   advanceRangedWeapons(state, ground);
-  assert.equal(wide.hp, 12 - weaponDamage(state, 'rail', WEAPONS.rail.tuning.damage));
-  assert.equal(below.hp, 12);
-  assert.equal(above.hp, 12);
+  assert.equal(wide.hp, targetHull - weaponDamage(state, 'rail', WEAPONS.rail.tuning.damage));
+  assert.equal(below.hp, targetHull);
+  assert.equal(above.hp, targetHull);
   assert.equal(state.weaponFx.filter(effect => effect.kind === 'rail-beam').length, 1);
 });
 
@@ -189,9 +190,9 @@ test('Flak shell bursts at its scaled range and bridges two bands from their mid
   advanceRangedWeapons(state, ground);
   assert.equal(state.shots[0]?.kind, 'flak-shell');
   projectiles(state, 35);
-  assert.ok(targets.every(enemy => enemy.hp === 12));
+  assert.ok(targets.every(enemy => enemy.hp === targetHull));
   projectiles(state, 1);
-  assert.deepEqual(targets.map(enemy => enemy.hp), [12, 10, 10]);
+  assert.deepEqual(targets.map(enemy => enemy.hp), [targetHull, targetHull - 18, targetHull - 18]);
   const burst = state.weaponFx.find(effect => effect.kind === 'flak-blast');
   assert.ok(Math.abs(burst.from.z - range) < 1e-9);
   assert.equal(burst.radius, scaleTravel(22));
@@ -213,9 +214,9 @@ test('Arc chains through the bounded 3D volume with reduced damage on its second
   const adjacent = contact(state, 0, scaleTravel(45), mid + 15);
   const twoAway = contact(state, 0, scaleTravel(72), mid - 50);
   advanceRangedWeapons(state, ground);
-  assert.ok(Math.abs(initial.hp - (12 - 1.8)) < 1e-9);
-  assert.ok(Math.abs(adjacent.hp - (12 - 1.8 * 0.6)) < 1e-9);
-  assert.equal(twoAway.hp, 12);
+  assert.equal(initial.hp, targetHull - 16);
+  assert.equal(adjacent.hp, targetHull - 16 * 0.6);
+  assert.equal(twoAway.hp, targetHull);
   assert.equal(state.weaponFx.filter(effect => effect.kind === 'arc-link').length, 2);
 });
 
@@ -224,8 +225,8 @@ test('Arc level five visits six contacts, then the last link splashes an unvisit
   const targets = Array.from({ length: 6 }, (_, i) => contact(state, 0, scaleTravel(30 + i * 33)));
   const splash = contact(state, scaleTravel(15), targets.at(-1).z);
   advanceRangedWeapons(state, ground);
-  assert.ok(targets.every(enemy => enemy.hp < 12));
-  assert.ok(splash.hp < 12 && splash.hp > targets[0].hp);
+  assert.ok(targets.every(enemy => enemy.hp < targetHull));
+  assert.ok(splash.hp < targetHull && splash.hp > targets[0].hp);
   assert.equal(state.weaponFx.filter(effect => effect.kind === 'arc-link').length, 6);
   assert.equal(state.weaponFx.filter(effect => effect.kind === 'arc-blast').length, 1);
 });
@@ -235,24 +236,24 @@ test('an inbound enemy and Ace ignore ranged hits until engagement and lock', ()
   const enemy = contact(state, 0, 46);
   enemy.entry = {};
   const ace = state.boss = makeAce(state, 0, 78);
-  ace.hp = 12;
+  ace.hp = targetHull;
   ace.entry = {};
   state.lock = { id: ace.id, progress: 1, ready: true };
   state.railChargeAt = 0;
   advanceRangedWeapons(state, ground);
-  assert.equal(enemy.hp, 12);
-  assert.equal(ace.hp, 12);
+  assert.equal(enemy.hp, targetHull);
+  assert.equal(ace.hp, targetHull);
   delete enemy.entry;
   delete state.boss.entry;
   state.railChargeAt = 0;
   state.lock = null;
   advanceRangedWeapons(state, ground);
-  assert.equal(enemy.hp, 9);
-  assert.equal(ace.hp, 12);
+  assert.equal(enemy.hp, targetHull - 32);
+  assert.equal(ace.hp, targetHull);
   state.railChargeAt = 0;
   state.lock = { id: ace.id, progress: 1, ready: true };
   advanceRangedWeapons(state, ground);
-  assert.equal(ace.hp, 9);
+  assert.equal(ace.hp, targetHull - 32);
 });
 
 test('Rail afterglow can still damage a locked Ace after barrel-roll immunity expires', () => {
@@ -279,13 +280,12 @@ test('the normal fixed-step flight path fires and advances a timed shell', () =>
   state.run.weaponLevels = { flak: 1 };
   const target = makeEnemy(state, 0, scaleTravel(90), 1, 'gnat');
   target.alt = state.player.altitude;
-  target.hp = 4;
   state.enemies.push(target);
   stepStage(state, {}, ground);
   const shell = state.shots.find(shot => shot.kind === 'flak-shell');
   assert.ok(shell && shell.z > state.player.z);
   while (state.tick < shell.fuseAt) stepStage(state, {}, ground);
-  assert.equal(target.hp, 2);
+  assert.equal(target.hp, 0);
   assert.ok(state.weaponFx.some(effect => effect.kind === 'flak-blast'));
   assert.ok(!state.shots.includes(shell));
 });

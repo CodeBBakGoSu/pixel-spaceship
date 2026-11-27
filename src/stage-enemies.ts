@@ -1,5 +1,6 @@
-import { ENEMY_KINDS, type EnemyKind } from './enemy-kinds.ts';
+import { ENEMY_KINDS, survivorEnemyHull, type EnemyKind } from './enemy-kinds.ts';
 import { SKIM, skimAltitude } from './bands.ts';
+import { ELITE_SQUADS } from './data/encounters.ts';
 import { HEAT_TIERS } from './data/meta.ts';
 import { REGULAR_FIRE_INTERVAL_SCALE } from './data/run-balance.ts';
 import { GNAT, gnatVariantAt, phaseAt, type GnatVariant } from './data/phases.ts';
@@ -32,8 +33,10 @@ export function formationIdForDefeat(enemy: Enemy): number | undefined {
   return enemy.formation?.leader ?? bomberFormationIds.get(enemy);
 }
 
-function shotInterval(state: StageState, ticks: number): number {
-  return state.run ? Math.round(ticks * REGULAR_FIRE_INTERVAL_SCALE * HEAT_TIERS[state.heat].shotIntervalScale) : ticks;
+function shotInterval(state: StageState, ticks: number, enemy?: Enemy): number {
+  if (!state.run) return ticks;
+  const squadScale = enemy?.eliteSquad ? ELITE_SQUADS[enemy.eliteSquad].fireIntervalScale : 1;
+  return Math.round(ticks * REGULAR_FIRE_INTERVAL_SCALE * HEAT_TIERS[state.heat].shotIntervalScale * squadScale);
 }
 
 function completeIntroAttack(state: StageState, enemies: Enemy[]): void {
@@ -108,9 +111,10 @@ function attackReady(state: StageState, enemy: Enemy, kind: AttackTell, ticks: n
 export function makeEnemy(state: StageState, x: number, z: number, band: Band, kind: EnemyKind = 'patrol', offset = 0): Enemy {
   const spec = ENEMY_KINDS[kind];
   if (kind === 'skimmer') band = ROSTER.bands.low;
+  const hp = state.run ? survivorEnemyHull(kind, state.tick / TICKS_PER_SECOND, state.heat) : spec.hp;
   return {
-    id: ++state.nextId, kind, x, z, alt: BANDS[band] + offset, hp: spec.hp,
-    ...(kind === 'aegis' && state.run ? { maxHp: spec.hp } : {}),
+    id: ++state.nextId, kind, x, z, alt: BANDS[band] + offset, hp,
+    ...(kind === 'aegis' && state.run ? { maxHp: hp } : {}),
     yaw: Math.atan2(state.player.x - x, state.player.z - z), vx: 0, vz: 0, bank: 0,
     band, offset, shotAt: state.tick + shotInterval(state, spec.firstShot),
     maneuverAt: state.tick + (kind === 'harrier' ? 0 : 102), maneuver: null, hitUntil: 0, shotDown: false,
@@ -120,7 +124,7 @@ export function makeEnemy(state: StageState, x: number, z: number, band: Band, k
 export function makeGnat(state: StageState, x: number, z: number, band: Band, variant?: GnatVariant): Enemy {
   const enemy = makeEnemy(state, x, z, band, 'gnat');
   if (variant) enemy.gnatVariant = variant;
-  if (variant === 'armored') enemy.hp = GNAT.armored.hp;
+  if (variant === 'armored') enemy.hp = state.run ? GNAT.armored.survivorHp : GNAT.armored.hp;
   return enemy;
 }
 
@@ -228,6 +232,7 @@ function clearAt(enemy: Enemy, floor: number): boolean {
 }
 
 function steer(state: StageState, enemy: Enemy, ground: Ground, targetYaw: number, targetSpeed: number): void {
+  if (enemy.eliteSquad) targetSpeed *= ELITE_SQUADS[enemy.eliteSquad].speedScale;
   const previousSpeed = enemy.flightSpeed ?? targetSpeed;
   const speed = previousSpeed + (targetSpeed - previousSpeed) * STEERING_BLEND;
   enemy.flightSpeed = speed;
@@ -725,7 +730,7 @@ function moveMender(state: StageState, enemy: Enemy, ground: Ground, angle: numb
       return;
     }
     if (state.tick >= repairTell.until) {
-      target.hp = Math.min(target.maxHp ?? ENEMY_KINDS.aegis.hp, target.hp + 1);
+      target.hp = Math.min(target.maxHp ?? ENEMY_KINDS.aegis.hp, target.hp + (state.run ? 12 : 1));
       delete enemy.tell;
       enemy.shotAt = state.tick + 120;
     }
@@ -1148,7 +1153,7 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
       if (pass?.phase === 'cross' && pass.side * (dz * Math.sin(pass.yaw) - dx * Math.cos(pass.yaw)) <= 0
         && attackReady(state, enemy, tell, ROSTER[enemy.kind].warningTicks, events, enemy.kind === 'flanker' ? 2 : 1)) {
         fireHostile(state, enemy, ENEMY_KINDS[enemy.kind].boltSpeed, 0, events);
-        enemy.shotAt = state.tick + shotInterval(state, 255);
+        enemy.shotAt = state.tick + shotInterval(state, 255, enemy);
       }
       continue;
     }
@@ -1205,7 +1210,7 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
       && enemy.maneuver?.phase !== 'diving' && attackReady(state, enemy, intercept && inBand(enemy.alt, p.altitude) ? 'tail' : 'gun',
         ROSTER[enemy.kind].warningTicks, events)) {
       fireHostile(state, enemy, ENEMY_KINDS[enemy.kind].boltSpeed, 0, events);
-      enemy.shotAt = state.tick + shotInterval(state, 255 + Math.floor(random(state.run ? state.streams.combat : state) * 105));
+      enemy.shotAt = state.tick + shotInterval(state, 255 + Math.floor(random(state.run ? state.streams.combat : state) * 105), enemy);
     }
   }
 }

@@ -133,6 +133,6 @@ test('an elite Carrier launches its warned wave only into available Gnat slots',
   advanceEnemies(state, ground, undefined, (...args) => counts.push(args));
   const gnats = state.enemies.filter(enemy => enemy.kind === 'gnat');
   assert.equal(gnats.length, 2);
-  assert.ok(gnats.every(enemy => enemy.band === carrier.band && enemy.hp === 1));
+  assert.ok(gnats.every(enemy => enemy.band === carrier.band && enemy.hp === 10));
   assert.deepEqual(counts, [[2, 2, true]]);
 });

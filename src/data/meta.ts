@@ -34,7 +34,7 @@ export const UNLOCK_QUESTS = [
 export type QuestId = (typeof UNLOCK_QUESTS)[number]['id'];
 
 export const HANGAR = {
-  hull: { costs: [450, 1100, 2450], requiredRank: 1, perLevel: 1 },
+  hull: { costs: [450, 1100, 2450], requiredRank: 1, perLevel: 10 },
   reroll: { costs: [300, 1100], requiredRank: 1, perLevel: 1 },
   banish: { costs: [750, 2000], requiredRank: 2, perLevel: 1 },
   skip: { costs: [550, 1650], requiredRank: 2, perLevel: 1 },

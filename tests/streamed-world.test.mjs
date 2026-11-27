@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceChestSpawns } from '../src/chests.ts';
 import { CHESTS } from '../src/data/items.ts';
 import { PHASES } from '../src/data/phases.ts';
 import { PICKUP_LIMIT } from '../src/data/run-balance.ts';
@@ -11,6 +10,7 @@ import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { acquireAndFire, advanceShots, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { makeEnemy, placeSkimEnemy } from '../src/stage-enemies.ts';
 import { spawnSwarm } from '../src/swarm.ts';
+import { spawnEliteSquad } from '../src/survivor-encounters.ts';
 import { World } from '../src/world.ts';
 import { BANDS } from '../src/bands.ts';
 
@@ -45,20 +45,22 @@ test('the player can cross the former rim, descend into SKIM and climb back to M
   assert.ok(p.altitude >= BANDS[1]);
 });
 
-test('wave, swarm and carrier placement preserves local density far from Reach', () => {
+test('regular, swarm and elite squad placement preserves local density far from Reach', () => {
   const ground = () => 35;
   function placement(x, z) {
     const state = createStage(parseStageOptions('?mode=survivors&autoplay=1&seed=4'), ground);
-    state.tick = CHESTS[0].second * TICKS_PER_SECOND - WAVE_FLY_IN_TICKS;
+    state.tick = CHESTS[0].second * TICKS_PER_SECOND;
     Object.assign(state.player, { x, z, yaw: 0.3 });
     spawnWave(state, WAVES[0], ground);
     spawnSwarm(state, PHASES[0], 5, ground, state.streams.spawn);
-    advanceChestSpawns(state, ground);
-    assert.ok(state.enemies.some(enemy => enemy.carrier));
+    spawnEliteSquad(state, ground);
+    assert.equal(state.enemies.filter(enemy => enemy.eliteSquad).length, 2);
     assert.equal(state.enemies.filter(enemy => enemy.kind === 'gnat').length, 5);
     assert.ok(state.enemies.some(enemy => enemy.kind === 'patrol'));
-    return state.enemies.map(({ entry, kind }) => [kind,
-      Math.round(entry.target.x - x), Math.round(entry.target.z - z), entry.target.alt]);
+    return state.enemies.map(enemy => {
+      const target = enemy.entry?.target ?? enemy;
+      return [enemy.kind, Math.round(target.x - x), Math.round(target.z - z), target.alt];
+    });
   }
   assert.deepEqual(placement(12_800, -14_240), placement(0, 0));
 });

@@ -3,7 +3,7 @@ import { ROSTER } from './data/roster.ts';
 import { scaleTravel } from './data/speed.ts';
 import { beginAceDefeat, makeAce, setAceTell } from './ace.ts';
 import { skimAltitude } from './bands.ts';
-import { CRUISE_SPEED } from './flight.ts';
+import { playerFlightSpeeds } from './flight.ts';
 import { LANDMARKS } from './reach.ts';
 import { BANDS } from './stage-combat.ts';
 import { makeEnemy, placeSkimEnemy } from './stage-enemies.ts';
@@ -11,10 +11,11 @@ import type { EnemyKind } from './enemy-kinds.ts';
 import type { AcePhase, Band, Enemy, Ground, StageState } from './stage-types.ts';
 
 function stageReviewFlight(state: StageState): void {
+  const { cruise } = playerFlightSpeeds(state.run);
   Object.assign(state.player, {
-    x: LANDMARKS.strait.x, z: LANDMARKS.strait.z, yaw: 0, altitude: BANDS[1], vx: 0, vz: CRUISE_SPEED,
+    x: LANDMARKS.strait.x, z: LANDMARKS.strait.z, yaw: 0, altitude: BANDS[1], vx: 0, vz: cruise,
   });
-  state.speed = CRUISE_SPEED;
+  state.speed = cruise;
 }
 
 export function stageAceFixture(state: StageState, phase: AcePhase, cue: string | undefined, legacy: boolean): void {

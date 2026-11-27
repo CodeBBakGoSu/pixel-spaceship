@@ -4,7 +4,6 @@ import { makeAce } from '../src/ace.ts';
 import { BANDS } from '../src/bands.ts';
 import { DRAFT_RULES, WEAPON_IDS, WEAPONS } from '../src/data/items.ts';
 import { PLAYER_SHOT_LIMIT } from '../src/data/run-balance.ts';
-import { ENEMY_KINDS } from '../src/enemy-kinds.ts';
 import { weaponCooldown, weaponDamage } from '../src/loadout.ts';
 import { advanceRangedWeapons } from '../src/ranged-weapons.ts';
 import { acquireAndFire, advanceAutoOrdnance, advanceRearBombs, advanceShots } from '../src/stage-combat.ts';
@@ -37,22 +36,37 @@ test('every indexed weapon tune comfortably supports ranks one through seven', (
   }
 });
 
-test('weapon tuning preserves Lv1 and keeps fodder within two primary hits', () => {
-  for (const id of WEAPON_IDS) {
+test('every weapon has a rescaled Lv1 hit and meaningful damage growth', () => {
+  const bases = { twin: 5, pods: 9, seeker: 8, rail: 32, flak: 18, ion: 9, drones: 12, phoenix: 10, 'bomb-bay': 40, arc: 16 };
+  for (const [id, base] of Object.entries(bases)) {
     const tuning = WEAPONS[id].tuning;
+    assert.equal(tuning.damage, base, id);
     assert.equal(tuning.damageScale[0], 1, id);
     assert.equal(tuning.cooldownScale[0], 1, id);
-    for (const level of levels) {
-      const damage = weaponDamage(start(id, level), id, tuning.damage ?? 1);
-      assert.ok(Math.ceil(ENEMY_KINDS.gnat.hp / damage) <= 2, `${id} Lv${level} Gnat`);
-      if (level > 1) assert.ok(Math.ceil(ENEMY_KINDS.patrol.hp / damage) <= 2, `${id} Lv${level} patrol`);
-    }
+    assert.ok(weaponDamage(start(id, 7), id, base) >= base * 1.5, id);
   }
   const twin = WEAPONS.twin.tuning;
-  const oldLv5 = 1.42 * 6 * 60 / 18;
-  const newLv7 = twin.damage * twin.damageScale[6] * twin.barrels[6]
-    * 60 / Math.round(twin.cooldownTicks * twin.cooldownScale[6]);
-  assert.ok(Math.abs(newLv7 / oldLv5 - 1.4) < 0.01);
+  assert.deepEqual(levels.map(level => weaponDamage(start('twin', level), 'twin', twin.damage)), [5, 7, 9, 11, 13, 15, 18]);
+  assert.deepEqual(levels.map(level => weaponCooldown(start('twin', level), 'twin', twin.cooldownTicks)), [30, 28, 26, 24, 22, 20, 18]);
+});
+
+test('starter Twin fires one 5-damage bolt every 30 ticks, taking two hits for a gnat and five for a patrol', () => {
+  for (const [kind, hp, volleys] of [['gnat', 10, 2], ['patrol', 25, 5]]) {
+    const state = start('twin', 1);
+    const target = makeEnemy(state, 0, 100, 1, kind, 0);
+    state.enemies.push(target);
+    assert.equal(target.hp, hp);
+    for (let volley = 1; volley <= volleys; volley++) {
+      acquireAndFire(state);
+      assert.deepEqual(state.shots.map(shot => [shot.kind, shot.damage]), [['twin', 5]]);
+      assert.equal(state.twinAt - state.tick, 30);
+      for (let tick = 0; tick < 30; tick++) {
+        advanceShots(state, ground);
+        state.tick++;
+      }
+      assert.equal(target.hp, hp - volley * 5);
+    }
+  }
 });
 
 test('each weapon can tune high-rank damage and cooldown without changing Lv1 or Legacy', () => {
@@ -73,13 +87,13 @@ test('each weapon can tune high-rank damage and cooldown without changing Lv1 or
   }
 });
 
-test('a rank-seven Twin fan keeps two shots aimed at its distant primary target', () => {
+test('a rank-seven Twin fan keeps three shots aimed at its distant primary target', () => {
   for (const evolved of [false, true]) {
     const state = start('twin', 7);
     if (evolved) state.run.evolutions.twin = 'aurora-gatling';
     const target = spawn(state, 0, 300);
     acquireAndFire(state);
-    assert.equal(state.shots.length, 6);
+    assert.equal(state.shots.length, 5);
     for (; state.tick < 37; state.tick++) advanceShots(state, ground);
     const centralShots = WEAPONS.twin.tuning.barrels[6] - 2;
     assert.ok(Math.abs(target.hp - (100 - centralShots * weaponDamage(state, 'twin', WEAPONS.twin.tuning.damage))) < 1e-9);
@@ -191,8 +205,8 @@ test('Ion Wake tracks independent overlapping lane hits on enemies and the Ace',
   const baseDamage = weaponDamage(state, 'ion', WEAPONS.ion.tuning.damage);
   const cooldown = weaponCooldown(state, 'ion', WEAPONS.ion.tuning.hitCooldownTicks);
   const expectHits = count => {
-    assert.equal(enemy.hp, 100 - count * baseDamage);
-    assert.equal(ace.hp, ace.maxHp - count * baseDamage);
+    assert.ok(Math.abs(enemy.hp - (100 - count * baseDamage)) < 1e-9);
+    assert.ok(Math.abs(ace.hp - (ace.maxHp - count * baseDamage)) < 1e-9);
   };
   advanceSupportWeapons(state, ground);
   expectHits(1);

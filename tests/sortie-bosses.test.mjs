@@ -2,17 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { autopilotInput } from '../src/autoplay.ts';
 import { fixedBand } from '../src/bands.ts';
-import { CARRIER_TUNING } from '../src/data/chest-tuning.ts';
 import { WEAPONS } from '../src/data/items.ts';
-import { HEAT_TIERS } from '../src/data/meta.ts';
 import { MAX_ALTITUDE, HIT_WINDOW, SORTIE_BOSS_HIT_RADIUS, TICKS_PER_SECOND, TWIN_CONE, advanceShots, angleTo, hurtEnemy } from '../src/stage-combat.ts';
 import { createStage, parseStageOptions, SORTIE_BOSS_HOOKS, stepStage } from '../src/stage.ts';
 import { advanceEnemies } from '../src/stage-enemies.ts';
 import { random, rngStream } from '../src/stage-random.ts';
 import { relocateStragglers } from '../src/spawn-director.ts';
-import { advanceSortieMiniboss, SORTIE_MINIBOSS_CUES, SORTIE_REST_TICKS } from '../src/sortie-bosses.ts';
-import { THREAT_BUDGET, trySpendThreat } from '../src/threat-budget.ts';
+import { advanceSortieMiniboss } from '../src/sortie-bosses.ts';
+import { SORTIE_MINIBOSS_CUES } from '../src/midboss-schedule.ts';
+import { createPhaseDirectorAtTick } from '../src/phase-director.ts';
+import { THREAT_BUDGET } from '../src/threat-budget.ts';
 import { World } from '../src/world.ts';
+import { activeSurvivorEncounter } from '../src/survivor-encounters.ts';
 
 const ground = () => 0;
 
@@ -21,7 +22,7 @@ function startEncounter(index, hooks) {
   const state = createStage(parseStageOptions('?mode=survivors&autoplay=1&seed=27'), ground);
   state.midbossSchedule.next = index;
   state.tick = cue.startTick - 1;
-  state.chests.next = index === 0 ? 1 : 3;
+  state.phaseDirector = createPhaseDirectorAtTick(state.tick);
   state.twinAt = state.podsAt = state.strafeAt = Number.MAX_SAFE_INTEGER;
   stepStage(state, {}, ground, undefined, undefined, hooks);
   return state;
@@ -31,13 +32,12 @@ function run(state, ticks, hooks, events) {
   for (let i = 0; i < ticks; i++) stepStage(state, {}, ground, undefined, events, hooks);
 }
 
-test('miniboss cues use 60 Hz ticks, 30-second limits, and the approved start times', () => {
+test('miniboss cues use 60 Hz ticks, 75-second limits, and the approved start times', () => {
   assert.deepEqual(SORTIE_MINIBOSS_CUES.map(({ id, kind, startTick, maxDurationTicks, threatSource }) =>
     [id, kind, startTick, maxDurationTicks, threatSource]), [
-    ['armored-transport', 'midboss', 205 * TICKS_PER_SECOND, 30 * TICKS_PER_SECOND, 'midboss:armored-transport'],
-    ['escort-commander', 'midboss', 400 * TICKS_PER_SECOND, 30 * TICKS_PER_SECOND, 'midboss:escort-commander'],
+    ['armored-transport', 'midboss', 180 * TICKS_PER_SECOND, 75 * TICKS_PER_SECOND, 'midboss:armored-transport'],
+    ['escort-commander', 'midboss', 390 * TICKS_PER_SECOND, 75 * TICKS_PER_SECOND, 'midboss:escort-commander'],
   ]);
-  assert.equal(SORTIE_REST_TICKS, 15 * TICKS_PER_SECOND);
   assert.equal(TICKS_PER_SECOND, 60);
   assert.deepEqual(Object.keys(SORTIE_MINIBOSS_CUES[0]).sort(),
     ['id', 'kind', 'maxDurationTicks', 'startTick', 'threatSource']);
@@ -56,15 +56,17 @@ test('the miniboss consumer starts only from the shared producer cue', () => {
   assert.equal(consumed.length, 1);
   assert.equal(consumed[0], state);
   assert.deepEqual(state.sortieBoss.cue, {
-    id: 'escort-commander', kind: 'midboss', startTick: 400 * TICKS_PER_SECOND,
-    maxDurationTicks: 30 * TICKS_PER_SECOND, threatSource: 'midboss:escort-commander',
+    id: 'escort-commander', kind: 'midboss', startTick: 390 * TICKS_PER_SECOND,
+    maxDurationTicks: 75 * TICKS_PER_SECOND, threatSource: 'midboss:escort-commander',
   });
+  const leader = state.enemies.find(enemy => enemy.id === state.sortieBoss.actorId);
+  assert.deepEqual([leader.hp, leader.maxHp, leader.survivorShotDamage], [1100, 1100, 22]);
+  assert.deepEqual(activeSurvivorEncounter(state), { id: 'escort-commander', kind: 'miniboss', hp: 1100, maxHp: 1100 });
 });
 
 test('miniboss spawn stays player-local when an external pilot is outside the arena', () => {
   const state = createStage(parseStageOptions('?mode=survivors&autoplay=1&seed=1'), ground);
   state.tick = SORTIE_MINIBOSS_CUES[0].startTick - 1;
-  state.chests.next = 1;
   state.speed = 120;
   Object.assign(state.player, {
     x: state.arena.x + state.arena.radius + 600, z: state.arena.z,
@@ -81,7 +83,6 @@ test('miniboss and escorts move continuously as an outside pilot re-enters the a
   const state = createStage(parseStageOptions('?mode=survivors&autoplay=1&seed=1'), ground);
   const cue = SORTIE_MINIBOSS_CUES[0];
   state.tick = cue.startTick - 1;
-  state.chests.next = 1;
   const edge = state.arena.x + state.arena.radius;
   state.speed = 0;
   Object.assign(state.player, {
@@ -133,10 +134,9 @@ test('the armored transport crosses into a real four-second, in-range firing lin
   const boss = state.sortieBoss;
   const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
   assert.equal(boss.cue.id, SORTIE_MINIBOSS_CUES[0].id);
-  assert.equal(state.chests.next, 2, 'the replaced carrier schedule is consumed');
   assert.equal(state.enemies.filter(enemy => enemy.carrier === 'first-evolution').length, 1);
-  assert.equal(actor.hp, Math.round(CARRIER_TUNING['first-evolution'].hp * HEAT_TIERS[state.heat].armorScale),
-    'the existing evolution-carrier hull is retained');
+  assert.deepEqual([actor.hp, actor.maxHp, actor.survivorShotDamage], [450, 450, 18]);
+  assert.deepEqual(activeSurvivorEncounter(state), { id: 'armored-transport', kind: 'miniboss', hp: 450, maxHp: 450 });
 
   const initialX = actor.x;
   run(state, TICKS_PER_SECOND);
@@ -216,9 +216,10 @@ test('seed-1 autoplay transport rejoin sustains a real twin firing arc without a
   const terrain = (x, z) => world.height(x, z);
   const hooks = { ...SORTIE_BOSS_HOOKS, trySpendThreat: () => false };
   const state = createStage(options, terrain);
+  state.invulnerability = 270;
   const cue = SORTIE_MINIBOSS_CUES[0];
   let weaponsDisabled = false;
-  while (state.tick < cue.startTick) {
+  while (state.tick < cue.startTick && ['playing', 'draft', 'chest'].includes(state.phase)) {
     if (!weaponsDisabled && state.tick === cue.startTick - TICKS_PER_SECOND) {
       state.twinAt = state.podsAt = state.strafeAt = Number.MAX_SAFE_INTEGER;
       for (const key of Object.keys(state.weaponFireAt ?? {})) state.weaponFireAt[key] = Number.MAX_SAFE_INTEGER;
@@ -233,7 +234,8 @@ test('seed-1 autoplay transport rejoin sustains a real twin firing arc without a
   const initial = { x: actor.x, z: actor.z, alt: actor.alt };
   let streak = 0, longest = 0;
   for (let i = 0; i < cue.maxDurationTicks && !boss.outcome; i++) {
-    stepStage(state, {}, terrain, undefined, undefined, hooks);
+    const input = state.phase === 'playing' ? {} : autopilotInput(state, 'full', terrain);
+    stepStage(state, input, terrain, undefined, undefined, hooks);
     const dx = actor.x - state.player.x, dz = actor.z - state.player.z;
     const inTwinArc = Math.hypot(dx, dz) <= WEAPONS.twin.tuning.range
       && Math.abs(angleTo(state.player.yaw, dx, dz)) <= TWIN_CONE
@@ -247,35 +249,38 @@ test('seed-1 autoplay transport rejoin sustains a real twin firing arc without a
     `expected a sustained line with actual Twin range, cone and altitude geometry; got ${longest} ticks`);
 });
 
-test('transport escorts are damageable enemies and only living escort hulls source volleys', () => {
-  const state = startEncounter(0);
-  const boss = state.sortieBoss;
-  const escorts = boss.escortIds.map(id => state.enemies.find(enemy => enemy.id === id));
-  assert.equal(escorts.length, 2);
-  for (const escort of escorts) {
-    assert.equal(escort.kind, 'interceptor');
-    assert.equal(escort.sortieBoss.role, 'escort');
-    assert.ok(escort.hp > 0);
-  }
-  const deadEscort = escorts[0];
-  hurtEnemy(state, deadEscort, deadEscort.hp);
-  assert.equal(deadEscort.hp, 0);
-  assert.equal(deadEscort.shotDown, true);
+test('both miniboss volleys use the leader and surviving, weaker escorts', () => {
+  for (const [index, leaderDamage, escortHp, escortDamage] of [[0, 18, 60, 14], [1, 22, 140, 17]]) {
+    const hooks = { ...SORTIE_BOSS_HOOKS, trySpendThreat: () => true };
+    const state = startEncounter(index, hooks);
+    const boss = state.sortieBoss;
+    const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
+    const escorts = boss.escortIds.map(id => state.enemies.find(enemy => enemy.id === id));
+    assert.equal(escorts.length, 2);
+    for (const escort of escorts) {
+      assert.equal(escort.kind, 'interceptor');
+      assert.equal(escort.sortieBoss.role, 'escort');
+      assert.equal(escort.hp, escortHp);
+      assert.equal(escort.survivorShotDamage, escortDamage);
+    }
+    const deadEscort = escorts[0];
+    hurtEnemy(state, deadEscort, deadEscort.hp);
+    assert.equal(deadEscort.hp, 0);
+    assert.equal(deadEscort.shotDown, true);
 
-  const origins = [];
-  const events = { muzzle(shot, _shape, x, z, alt) {
-    if (shot.kind !== 'hostile') return;
-    const living = boss.escortIds.map(id => state.enemies.find(enemy => enemy.id === id && enemy.hp > 0)).filter(Boolean);
-    origins.push({ position: { x, z, alt }, living: living.map(escort => ({ x: escort.x, z: escort.z, alt: escort.alt })) });
-  } };
-  run(state, 6 * TICKS_PER_SECOND, SORTIE_BOSS_HOOKS, events);
-  assert.ok(origins.length > 0, 'the surviving escort produces a volley');
-  for (const origin of origins) {
-    assert.ok(origin.living.some(escort => escort.x === origin.position.x
-      && escort.z === origin.position.z && escort.alt === origin.position.alt));
+    const volleys = [];
+    const events = { muzzle(shot, _shape, x, z, alt) {
+      if (shot.kind === 'hostile') volleys.push({ x, z, alt, damage: shot.damage });
+    } };
+    state.tick = boss.nextThreatAt;
+    advanceSortieMiniboss(state, ground, hooks, events);
+    assert.equal(actor.tell.kind, 'gun');
+    assert.deepEqual(volleys, []);
+    state.tick = actor.tell.until;
+    advanceSortieMiniboss(state, ground, hooks, events);
+    const shots = [actor, escorts[1]].map(({ x, z, alt }, i) => ({ x, z, alt, damage: i ? escortDamage : leaderDamage }));
+    assert.deepEqual(volleys, shots);
   }
-  assert.equal(state.enemies.filter(enemy => enemy.sortieBoss?.role === 'escort').length, 1,
-    'the destroyed escort is removed and the survivor remains the only escort render source');
 });
 
 test('the commander repeatedly crosses, makes a forward three-second recovery, and re-enters the line', () => {
@@ -322,7 +327,6 @@ test('boss and escort altitude follows a rising terrain floor without crossing t
   state.midbossSchedule.next = 1;
   state.speed = 160;
   Object.assign(state.player, { x: 0, z: 0, yaw: 0, altitude: 100, vx: 0, vz: 160 });
-  state.chests.next = 3;
   stepStage(state, {}, ridge);
   const boss = state.sortieBoss;
   const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
@@ -341,44 +345,55 @@ test('boss and escort altitude follows a rising terrain floor without crossing t
 });
 
 test('miniboss attacks spend the threat hook and denial emits no volley', () => {
-  for (const [index, points] of [[0, 2], [1, 1]]) {
+  for (const index of [0, 1]) {
     const requests = [];
     const hooks = {
       ...SORTIE_BOSS_HOOKS,
       trySpendThreat(state, request) { requests.push({ state, request }); return false; },
     };
     const state = startEncounter(index, hooks);
-    run(state, 7 * TICKS_PER_SECOND, hooks);
+    state.tick = state.sortieBoss.nextThreatAt;
+    advanceSortieMiniboss(state, ground, hooks);
     assert.ok(requests.length > 0);
     assert.equal(requests[0].state, state);
-    assert.deepEqual(Object.keys(requests[0].request).sort(), ['bearing', 'points', 'source', 'tick']);
+    assert.deepEqual(Object.keys(requests[0].request).sort(),
+      ['activeFromTick', 'activeUntilTick', 'bearing', 'points', 'source', 'tick']);
     assert.equal(requests[0].request.source, SORTIE_MINIBOSS_CUES[index].threatSource);
-    assert.equal(requests[0].request.points, points);
+    assert.equal(requests[0].request.points, 2);
     assert.ok(Number.isFinite(requests[0].request.bearing));
     assert.equal(state.shots.filter(shot => shot.kind === 'hostile').length, 0);
   }
 });
 
-test('transport escorts retry after a denied spend and keep their normal cadence after firing', () => {
-  const state = startEncounter(0);
+test('transport volleys retry after a denied spend and keep their cadence after firing', () => {
+  let requests = 0;
+  const hooks = { ...SORTIE_BOSS_HOOKS, trySpendThreat: () => ++requests > 1 };
+  const state = startEncounter(0, hooks);
   const boss = state.sortieBoss;
+  const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
   const firstAttempt = boss.nextThreatAt;
   const retryAt = firstAttempt + THREAT_BUDGET.spacingTicks;
-  for (const tick of [retryAt - THREAT_BUDGET.windowTicks, firstAttempt - 180, firstAttempt - 60]) {
-    assert.ok(trySpendThreat(state, { tick, source: 'regular-escort', points: 2, bearing: 0 }));
-  }
   const volleys = [];
   const events = { muzzle(shot) { if (shot.kind === 'hostile') volleys.push(state.tick); } };
-  run(state, firstAttempt - state.tick, undefined, events);
+  state.tick = firstAttempt;
+  advanceSortieMiniboss(state, ground, hooks, events);
   assert.deepEqual(volleys, []);
   assert.equal(boss.nextThreatAt, retryAt);
-  run(state, THREAT_BUDGET.spacingTicks, undefined, events);
-  assert.deepEqual(volleys, [retryAt, retryAt]);
-  assert.equal(boss.nextThreatAt, retryAt + 5 * TICKS_PER_SECOND);
-  assert.equal(state.threatBudget.spends.filter(spend => spend.source === boss.cue.threatSource).length, 1);
+  state.tick = retryAt;
+  advanceSortieMiniboss(state, ground, hooks, events);
+  const fireAt = actor.tell.until;
+  assert.equal(fireAt - retryAt, 34);
+  state.tick = fireAt - 1;
+  advanceSortieMiniboss(state, ground, hooks, events);
+  assert.deepEqual(volleys, []);
+  state.tick++;
+  advanceSortieMiniboss(state, ground, hooks, events);
+  assert.deepEqual(volleys, [fireAt, fireAt, fireAt]);
+  assert.equal(boss.nextThreatAt, fireAt + 5 * TICKS_PER_SECOND);
+  assert.equal(requests, 2);
 });
 
-test('either miniboss kill pays one existing evolution chest and one midboss hook, then rests from completion', () => {
+test('either miniboss kill pays one evolution chest and one midboss hook', () => {
   for (const [index, chestId] of [[0, 'first-evolution'], [1, 'second-evolution']]) {
     const magnetCalls = [];
     const dropEvents = { pickupDropped() {} };
@@ -396,7 +411,7 @@ test('either miniboss kill pays one existing evolution chest and one midboss hoo
 
     assert.equal(boss.outcome, 'defeated');
     assert.equal(boss.endTick, state.tick);
-    assert.equal(state.midbossSchedule.restUntil, boss.endTick + SORTIE_REST_TICKS);
+    assert.equal(activeSurvivorEncounter(state), null);
     assert.deepEqual(state.chests.dropped, [chestId]);
     assert.equal(state.chests.drops.filter(drop => drop.id === chestId).length, 1);
     assert.equal(state.kills, 1);
@@ -412,7 +427,6 @@ test('either miniboss kill pays one existing evolution chest and one midboss hoo
     assert.deepEqual(state.midbossSchedule.lastResult,
       { id: boss.cue.id, endedAt: boss.endTick, outcome: 'defeated' });
     assert.equal(state.chests.dropped.length, 1);
-    assert.equal(state.chests.next, index === 0 ? 2 : 4);
   }
 });
 
@@ -436,7 +450,7 @@ test('a miniboss defeat rolls once through the live magnet-drop integration', ()
   assert.deepEqual(magnets[0].position, { x: actor.x, z: actor.z, alt: actor.alt });
 });
 
-test('a 30-second miniboss retreat returns its actual tick and pays no rewards', () => {
+test('a 75-second miniboss retreat returns its actual tick and pays no rewards', () => {
   const magnetCalls = [];
   const hooks = {
     ...SORTIE_BOSS_HOOKS,
@@ -449,7 +463,6 @@ test('a 30-second miniboss retreat returns its actual tick and pays no rewards',
   stepStage(state, {}, ground, undefined, undefined, hooks);
   assert.equal(boss.outcome, 'retreated');
   assert.equal(boss.endTick, boss.cue.startTick + boss.cue.maxDurationTicks);
-  assert.equal(state.midbossSchedule.restUntil, boss.endTick + SORTIE_REST_TICKS);
   assert.deepEqual(state.chests.dropped, []);
   assert.equal(state.kills, 0);
   assert.equal(magnetCalls.length, 0);
@@ -458,28 +471,25 @@ test('a 30-second miniboss retreat returns its actual tick and pays no rewards',
   assert.equal(state.pickups.length, 0);
 });
 
-test('shared boss cues replace the 3:35 and 6:45 swarms without deferred spawns', () => {
-  for (const [index, eventStart] of [[0, 215], [1, 405]]) {
+test('scheduled minibosses coexist with regular and swarm spawns before and after the kill', () => {
+  for (const index of [0, 1]) {
     const cue = SORTIE_MINIBOSS_CUES[index];
-    const state = createStage(parseStageOptions('?mode=survivors&autoplay=1&seed=27'), ground);
-    state.tick = cue.startTick - 1;
-    state.chests.next = index === 0 ? 1 : 3;
-    state.twinAt = state.podsAt = state.strafeAt = Number.MAX_SAFE_INTEGER;
-    stepStage(state, {}, ground);
+    const state = startEncounter(index);
+    state.invulnerability = 60;
     assert.deepEqual(state.midbossSchedule.active, cue);
     assert.deepEqual(state.sortieBoss.cue, cue);
-    run(state, (eventStart - cue.startTick / TICKS_PER_SECOND) * TICKS_PER_SECOND);
-    assert.ok(state.threatBudget.spends.some(spend => spend.source === cue.threatSource));
-    assert.equal(state.enemies.filter(enemy => enemy.eventFlight).length, 0);
-    const boss = state.sortieBoss;
-    const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
+    const before = state.nextId;
+    run(state, 6 * TICKS_PER_SECOND);
+    assert.ok(state.enemies.some(enemy => enemy.id > before && enemy.kind === 'gnat'));
+    assert.ok(state.enemies.some(enemy => enemy.id > before && enemy.kind !== 'gnat' && !enemy.sortieBoss));
+    const actor = state.enemies.find(enemy => enemy.id === state.sortieBoss.actorId);
     actor.hp = 0;
     actor.shotDown = true;
     stepStage(state, {}, ground);
     assert.equal(state.midbossSchedule.active, null);
     assert.deepEqual(state.midbossSchedule.lastResult, { id: cue.id, endedAt: state.tick, outcome: 'defeated' });
-    assert.equal(state.midbossSchedule.restUntil, state.tick + SORTIE_REST_TICKS);
-    assert.equal(state.enemies.filter(enemy => enemy.eventFlight).length, 0);
-    assert.equal(state.swarmNotice?.kind, undefined);
+    const spawnStream = state.streams.spawn.rng;
+    run(state, 2 * TICKS_PER_SECOND);
+    assert.notEqual(state.streams.spawn.rng, spawnStream);
   }
 });

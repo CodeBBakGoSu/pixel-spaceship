@@ -18,7 +18,7 @@ test('the phase sortie starts with one weapon, 3+3 slots and a fixed mobile cap'
   assert.deepEqual(state.run.weaponLevels, { twin: 1 });
   assert.deepEqual([state.run.weaponSlots, state.run.buffSlots], [3, 3]);
   assert.equal(requiredXp(1, true), 16);
-  assert.equal(requiredXp(27, true), 79);
+  assert.equal(requiredXp(27, true), 170);
   state.phase = 'lost';
   stepStage(state, { start: true }, ground);
   assert.equal(state.swarmCap, SWARM_CAPS.mobile);
@@ -86,7 +86,7 @@ const SURVIVOR_REPLAY_OUTCOMES = {
   27: 'clear',
   42: 'clear',
   128: 'clear',
-  2026: 'lost',
+  2026: 'clear',
 };
 
 for (const [seed, outcome] of Object.entries(SURVIVOR_REPLAY_OUTCOMES)) {

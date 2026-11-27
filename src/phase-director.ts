@@ -1,4 +1,6 @@
 import { scaleTravel } from './data/speed.ts';
+import { SURVIVOR_MINIBOSSES } from './data/encounters.ts';
+import { RUN_BOSS_SECONDS } from './data/phases.ts';
 import { rngStream } from './stage-random.ts';
 import { spawnWave } from './spawn-director.ts';
 import { TICKS_PER_SECOND } from './simulation-time.ts';
@@ -6,7 +8,7 @@ import type { Ground, StageState } from './stage-types.ts';
 import { WAVE_FLY_IN_TICKS } from './fly-in.ts';
 
 const S = TICKS_PER_SECOND;
-export const DIRECTOR_CLEAR_TICK = 540 * S;
+export const ACE_ESCORT_CLEAR_TICK = (RUN_BOSS_SECONDS + 12) * S;
 type Member = Parameters<typeof spawnWave>[1]['members'][number];
 const intros = [
   { at: 70, kinds: ['twin-chaser'], members: [{ kind: 'twin-chaser', band: 1, bearing: 180, range: scaleTravel(104) }] },
@@ -36,7 +38,7 @@ function spawn(state: StageState, ground: Ground, id: string, members: Member[],
     if (introKinds.includes(enemy.kind)) enemy.directorIntro = true;
     if (enemy.kind === 'aegis') {
       enemy.elite = true;
-      if (enemy.maxHp) enemy.hp = Math.max(1, enemy.maxHp - 1);
+      if (enemy.maxHp) enemy.hp = Math.max(1, enemy.maxHp - 12);
     }
   }
   return true;
@@ -60,16 +62,15 @@ export function advancePhaseDirector(state: StageState, ground: Ground): boolean
     sixTellUntil: 0, sixCrosswingStarted: false, sixTwinStarted: false,
   };
   state.enemies = state.enemies.filter(enemy => enemy.leaveAt === undefined || state.tick < enemy.leaveAt);
-  if (state.tick >= DIRECTOR_CLEAR_TICK) {
-    for (const enemy of state.enemies) enemy.hp = 0;
-    return true;
-  }
-  if (state.tick >= 480 * S) {
-    for (const enemy of state.enemies) {
-      enemy.leaveAt = DIRECTOR_CLEAR_TICK;
-      enemy.escortClearYaw ??= enemy.yaw + (enemy.id % 2 ? 1 : -1) * 0.65;
+  if (state.tick >= RUN_BOSS_SECONDS * S) {
+    if (state.tick === RUN_BOSS_SECONDS * S) {
+      for (const enemy of state.enemies) {
+        if (enemy.carrier || enemy.eliteSquad || enemy.sortieBoss) continue;
+        enemy.leaveAt = ACE_ESCORT_CLEAR_TICK;
+        enemy.escortClearYaw = enemy.yaw + (enemy.id % 2 ? 1 : -1) * 0.65;
+      }
     }
-    return true;
+    return false;
   }
   let spawned = false;
   if (director.intro < intros.length && state.tick >= intros[director.intro].at * S) {
@@ -88,7 +89,7 @@ export function advancePhaseDirector(state: StageState, ground: Ground): boolean
     director.six = spawn(state, ground, 'minute-six', [
       { kind: 'crosswing', band: 1, bearing: 0, range: scaleTravel(134) },
       { kind: 'twin-chaser', band: 0, bearing: 180, range: scaleTravel(114) },
-    ], 400 * S - 1);
+    ], SURVIVOR_MINIBOSSES['escort-commander'].second * S - 1);
     director.sixTellUntil = 0;
     director.sixCrosswingStarted = false;
     director.sixTwinStarted = false;

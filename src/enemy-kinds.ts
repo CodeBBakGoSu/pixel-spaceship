@@ -1,4 +1,5 @@
-import { GNAT, SWARM_CAPS } from './data/phases.ts';
+import { HEAT_TIERS } from './data/meta.ts';
+import { GNAT, phaseAt, SWARM_CAPS, type GnatVariant } from './data/phases.ts';
 import { ROSTER } from './data/roster.ts';
 import { scaleTravel } from './data/speed.ts';
 import type { Enemy } from './stage-types.ts';
@@ -23,7 +24,40 @@ export const ENEMY_KINDS = {
 } as const;
 
 export type EnemyKind = keyof typeof ENEMY_KINDS;
-export const isBodyHazard = (enemy: Enemy): boolean => enemy.kind !== 'gnat' || enemy.gnatVariant === 'sting';
+
+export const SURVIVOR_ENEMY_STATS = {
+  gnat: { hp: 10, shot: 8, contact: 8 },
+  patrol: { hp: 25, shot: 12, contact: 15 },
+  skimmer: { hp: 25, shot: 12, contact: 15 },
+  interceptor: { hp: 50, shot: 14, contact: 16 },
+  spotter: { hp: 50, shot: 16, contact: 16 },
+  hound: { hp: 38, shot: 14, contact: 16 },
+  'twin-chaser': { hp: 38, shot: 14, contact: 16 },
+  flanker: { hp: 38, shot: 15, contact: 17 },
+  crosswing: { hp: 38, shot: 15, contact: 17 },
+  harrier: { hp: 50, shot: 18, contact: 18 },
+  diver: { hp: 50, shot: 16, contact: 18 },
+  manta: { hp: 50, shot: 16, contact: 18 },
+  mender: { hp: 38, shot: 12, contact: 14 },
+  bomber: { hp: 125, shot: 17, contact: 18 },
+  turret: { hp: 50, shot: 15, contact: 17 },
+  aegis: { hp: 63, shot: 16, contact: 18 },
+} as const satisfies Record<EnemyKind, { hp: number; shot: number; contact: number }>;
+
+export function survivorEnemyHull(kind: EnemyKind, seconds: number, heat: number, variant?: GnatVariant): number {
+  const baseHp = SURVIVOR_ENEMY_STATS[kind].hp;
+  if (kind === 'gnat') return variant === 'armored' ? GNAT.armored.survivorHp : baseHp;
+  return Math.round(baseHp * phaseAt(seconds).hpScale * HEAT_TIERS[heat].armorScale);
+}
+
+export const isBodyHazard = (enemy: Enemy, survivors = false): boolean =>
+  survivors || enemy.kind !== 'gnat' || enemy.gnatVariant === 'sting';
+
+export function enemyContactDamage(enemy: Enemy, survivors: boolean): number {
+  const sting = enemy.gnatVariant === 'sting';
+  if (!survivors) return sting ? GNAT.sting.contactDamage : 2;
+  return sting ? GNAT.sting.survivorContactDamage : SURVIVOR_ENEMY_STATS[enemy.kind].contact;
+}
 export type RegularEnemyKind = Exclude<EnemyKind, 'gnat'>;
 export type NewEnemyKind = Exclude<RegularEnemyKind, 'patrol' | 'interceptor' | 'aegis'>;
 

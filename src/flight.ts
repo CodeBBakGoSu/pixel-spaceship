@@ -1,5 +1,6 @@
 import { FLIGHT_MODEL } from './data/flight-model.ts';
 import { scaleTravel } from './data/speed.ts';
+import { runStats, type RunProgression } from './progression.ts';
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const MAX_BANK_STEP = 0.05;
@@ -11,9 +12,20 @@ export const BOOST_IGNITION_TICKS = 15;
 export const TURN_RATE = 1.95;
 export const BOOST_TURN_RATE = 2.3;
 
-export function boostAirspeed(ticks: number): number {
+const LEGACY_FLIGHT_SPEEDS = { cruise: CRUISE_SPEED, boost: BOOST_SPEED, ignition: BOOST_IGNITION_SPEED };
+const SURVIVOR_FLIGHT_SPEEDS = { cruise: 88, boost: 155, ignition: 172 };
+
+export function playerFlightSpeeds(run: RunProgression | null) {
+  if (!run) return LEGACY_FLIGHT_SPEEDS;
+  const { spd } = runStats(run);
+  if (spd === 1) return SURVIVOR_FLIGHT_SPEEDS;
+  const { cruise, boost, ignition } = SURVIVOR_FLIGHT_SPEEDS;
+  return { cruise: cruise * spd, boost: boost * spd, ignition: ignition * spd };
+}
+
+export function boostAirspeed(ticks: number, speeds = LEGACY_FLIGHT_SPEEDS): number {
   const surge = 1 - clamp((ticks - 1) / (BOOST_IGNITION_TICKS - 1), 0, 1);
-  return BOOST_SPEED + surge * (BOOST_IGNITION_SPEED - BOOST_SPEED);
+  return speeds.boost + surge * (speeds.ignition - speeds.boost);
 }
 
 export function advancePitch(current: number, climb: number, dt: number): number {

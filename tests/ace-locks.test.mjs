@@ -53,13 +53,13 @@ for (const [phase, kind] of [[1, 'gun'], [2, 'missile']]) {
 
 const splitS = { maneuver: maneuverForKey('Space', 0, -1) };
 const immelmann = { maneuver: maneuverForKey('Space', 0, 1) };
-for (const [label, input, ticksLeft, dodged] of [
-  ['W + Space on release', immelmann, 0, true],
-  ['S + Space at the opening edge', splitS, ACE.lock.dodgeTicks, true],
-  ['barrel roll inside the window', { roll: true, turn: 1 }, 6, true],
-  ['S + Space one tick too early', splitS, ACE.lock.dodgeTicks + 1, false],
-  ['S + Space after release', splitS, -1, false],
-  ['straight flight', {}, 0, false],
+for (const [label, input, ticksLeft, dodged, hit] of [
+  ['W + Space on release', immelmann, 0, true, false],
+  ['S + Space at the opening edge', splitS, ACE.lock.dodgeTicks, true, false],
+  ['barrel roll inside the window', { roll: true, turn: 1 }, 6, true, false],
+  ['S + Space one tick too early', splitS, ACE.lock.dodgeTicks + 1, false, false],
+  ['S + Space after release', splitS, -1, false, true],
+  ['straight flight', {}, 0, false, true],
 ]) {
   test(`head-on Ace lock: ${label}`, () => {
     const state = duel(), until = state.boss.tell.until;
@@ -75,8 +75,8 @@ for (const [label, input, ticksLeft, dodged] of [
       launched ||= state.shots.some(shot => shot.hostileKind === 'ace-missile');
       step(state);
     }
-    assert.equal(launched, !dodged);
-    assert.equal(state.hull === state.maxHull, dodged);
+    assert.equal(launched, !dodged, 'the input must reach the dodge window to cancel the salvo');
+    assert.equal(state.hull < state.maxHull, hit, 'the launched missile must reach the maneuvering aircraft to damage it');
   });
 }
 

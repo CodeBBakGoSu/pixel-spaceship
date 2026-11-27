@@ -37,15 +37,44 @@ test('landscape phone has usable, separated zones and controls', () => {
   for(let i=0;i<buttons.length;i++)for(let j=i+1;j<buttons.length;j++)assert.equal(intersects(buttons[i],buttons[j]),false);
 });
 
-test('survivors HUD reserves space for Bills above or beside the objective', () => {
-  const portrait = phoneLayout(390, 844, { top: 47, right: 0, bottom: 34, left: 0 }, 'cockpit', true);
-  assert.ok(portrait.objective.y >= portrait.radio.y + portrait.radio.height + 132);
-  assert.ok(portrait.cockpit.glass.y > portrait.objective.y + portrait.objective.height);
-  const landscape = phoneLayout(844, 390, { top: 0, right: 44, bottom: 21, left: 44 }, 'overhead', true);
-  const billStart = landscape.objective.x + landscape.objective.width + 8;
-  assert.equal(billStart, landscape.radio.x + landscape.radio.width + 8);
-  assert.ok(landscape.playfield.x + landscape.playfield.width - billStart >= 200);
-  assert.ok(landscape.radar.y > landscape.hud.y + 92);
+for (const safe of [insets[0], { top: 47, right: 0, bottom: 34, left: 0 }]) for (const view of views) {
+  test(`Survivors portrait HUD clears ${view} flight and controls with safe-area top ${safe.top}`, () => {
+    const layout = phoneLayout(390, 844, safe, view, true);
+    const { xp, status, combat, bill } = layout.survivor;
+    assert.equal(xp.width, 390);
+    assert.ok(status.y >= xp.y + xp.height);
+    assert.ok(layout.boss.y >= status.y + status.height);
+    const zones = [xp, status, layout.pause, layout.hud, layout.boss, layout.radio, bill, layout.objective,
+      layout.playfield, ...(layout.dashboard ? [layout.dashboard] : []), combat, layout.controls];
+    for (const [i, zone] of zones.entries()) {
+      for (const other of zones.slice(i + 1)) assert.equal(intersects(zone, other), false, `zone ${i} overlaps ${JSON.stringify(other)}`);
+    }
+    assert.ok(layout.shipY < combat.y && layout.shipY > layout.playfield.y);
+    assert.ok(layout.pause.width >= 44 && layout.pause.height >= 44);
+    if (layout.cockpit) assert.ok(layout.cockpit.aiming.height >= 100);
+  });
+}
+
+test('Survivors landscape keeps the compact combat HUD clear of every touch target', () => {
+  const layout = phoneLayout(844, 390, { top: 0, right: 44, bottom: 21, left: 44 }, 'cockpit', true);
+  const { combat } = layout.survivor;
+  assert.ok(contains(layout.controls, combat));
+  assert.ok(layout.cockpit.aiming.height > 20);
+  for (const button of [layout.stick, layout.audio, layout.boost, layout.loop, layout.roll, layout.view, layout.pause]) {
+    assert.equal(intersects(combat, button), false);
+  }
+});
+
+test('Survivors desktop reserves full-width XP and a bottom row below the cockpit instruments', () => {
+  const hud = desktopLayout(1280, 720, insets[0], true);
+  const { xp, status, combat } = hud.survivor;
+  const cockpit = cockpitLayout(1280, 720, insets[0], hud.objective, undefined, 720 - combat.y + 4);
+  assert.deepEqual(xp, { x: 0, y: 0, width: 1280, height: 22 });
+  assert.ok(status.y > xp.y + xp.height);
+  assert.ok(hud.boss.y > status.y + status.height);
+  assert.equal(intersects(hud.boss, hud.hud), false);
+  assert.equal(intersects(cockpit.dashboard, combat), false);
+  assert.ok(cockpit.aiming.height >= 200);
 });
 
 test('the desktop cockpit widens the canopy above a 166px instrument rack', () => {

@@ -4,9 +4,9 @@ import { SKIM, skimAltitude, SKIM_BAND } from './bands.ts';
 import { ACE_PILOT, BOT_POLICY, BOT_PROFILES, PILOT_ROUTE, type BotProfile } from './data/bot-profiles.ts';
 import { FLIGHT_MODEL } from './data/flight-model.ts';
 import { REPLAY_DRAFT_PRIORITY, REPLAY_RISK_HULL } from './data/run-balance.ts';
-import { EVOLUTIONS } from './data/items.ts';
+import { DRAFT_RULES, EVOLUTIONS } from './data/items.ts';
 import { FLY_IN_WORLD, WORLD_TERRAIN } from './data/world.ts';
-import { advancePitch, CRUISE_SPEED, pitchLimitScale, pitchSpeedFactor, pitchVerticalSpeed } from './flight.ts';
+import { advancePitch, pitchLimitScale, pitchSpeedFactor, pitchVerticalSpeed, playerFlightSpeeds } from './flight.ts';
 import { buffTuning } from './loadout.ts';
 import { LANDMARKS } from './reach.ts';
 import { angleTo, BANDS, BODY_RADIUS, clamp, FLAK_RADIUS, HIT_WINDOW, HOSTILE_HIT_RADIUS, inBand, MINE_RADIUS,
@@ -43,7 +43,8 @@ function routeFor(state: StageState, mode: PilotMode, tactics: AceTactics, skimU
   if (mode === 'full' && state.run) {
     const chest = nearest(state.chests.drops, p.x, p.z);
     if (chest) return { ...chest, kind: 'pickup' };
-    const carrier = nearest(state.enemies, p.x, p.z, enemy => !!enemy.carrier && !enemy.entry && enemy.hp > 0);
+    const carrier = nearest(state.enemies, p.x, p.z, enemy => (enemy.carrier || enemy.eliteSquad) !== undefined
+      && !enemy.entry && enemy.hp > 0);
     if (carrier) return { ...carrier, kind: 'enemy' };
     if (state.bills.active?.id === 'high-recovery') {
       const salvage = nearest(state.pickups.filter(pickup => pickup.alt >= (BANDS[1] + BANDS[2]) / 2), p.x, p.z);
@@ -90,7 +91,7 @@ function crossesThreatBand(state: StageState, threatAltitude: number, climb: num
   if (p.skim && climb <= SKIM.inputThreshold) return reaches(skim);
   // Hold the observed throttle and bank over the short planar intercept. A reversal can
   // carry the ship into a threat band before it comes back to its starting altitude.
-  const thrust = (state.speed || CRUISE_SPEED) / pitchSpeedFactor(pitch);
+  const thrust = (state.speed || playerFlightSpeeds(state.run).cruise) / pitchSpeedFactor(pitch);
   const ticks = Math.ceil(seconds * TICKS_PER_SECOND);
   for (let tick = 0; tick < ticks; tick++) {
     pitch = advancePitch(pitch, climb * pitchLimitScale(climb, altitude, floor, ceiling), STEP);
@@ -143,7 +144,7 @@ function dodgeClimb(state: StageState, mode: PilotMode, climb: number, agility: 
         const dodge = avoid(enemy.tell, FLAK_RADIUS + PILOT_ROUTE.mineMargin);
         if (dodge !== undefined) return dodge;
       }
-      if (isBodyHazard(enemy) && !enemy.entry && state.tick > state.bodyGraceUntil) {
+      if (isBodyHazard(enemy, !!state.run) && !enemy.entry && state.tick > state.bodyGraceUntil) {
         const dodge = avoid(enemy, BODY_RADIUS + PILOT_ROUTE.bodyMargin);
         if (dodge !== undefined) return dodge;
       }
@@ -183,7 +184,7 @@ export function autopilotInput(state: StageState, mode: PilotMode = 'full', grou
       || card.id === EVOLUTIONS.twin.buff && !state.run!.buffLevels[EVOLUTIONS.twin.buff]);
     const preferred = state.hull > REPLAY_RISK_HULL && !state.run.evolutions.twin && evolutionGoals[0]?.id
       || REPLAY_DRAFT_PRIORITY.find(id => safe.some(card => card.id === id)
-      && (id !== 'repair' || state.hull <= state.maxHull - 2));
+      && (id !== 'repair' || state.hull <= state.maxHull - DRAFT_RULES.repairHull));
     return { pick: preferred ?? safe.find(card => card.id !== 'repair' && card.id !== 'credits')?.id
       ?? safe[0]?.id ?? state.draft[0] };
   }

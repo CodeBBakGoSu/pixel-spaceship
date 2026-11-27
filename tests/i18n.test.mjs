@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { UNLOCK_QUESTS } from '../src/data/meta.ts';
+import { STAT_IDS } from '../src/data/items.ts';
 import { createTranslator, detectLanguage, initialLanguage, saveLanguage, strings } from '../src/i18n.ts';
 import { rosterThreatMessage } from '../src/roster-hud.ts';
 
@@ -110,7 +111,7 @@ test('unavailable storage leaves the browser default usable', () => {
   assert.doesNotThrow(() => saveLanguage('ko', storage));
 });
 
-test('every upgrade offered by either draft has a translated title and detail', () => {
+test('every upgrade offered by Legacy drafts has a translated title and detail', () => {
   const checks = new Set();
   for (let pick = 0; pick < 3; pick++) {
     const state = createStage(parseStageOptions('?fixture=draft'));
@@ -126,6 +127,28 @@ test('every upgrade offered by either draft has a translated title and detail', 
       assert.ok(strings[language][`draft.${id}.title`]?.trim());
       assert.ok(strings[language][`draft.${id}.copy`]?.trim());
     }
+  }
+});
+
+test('Survivors HUD, mixed draft and encounter alerts use localized labels', () => {
+  const survivors = createStage(parseStageOptions('?mode=survivors&seed=4&fixture=draft'));
+  assert.deepEqual(survivors.run.cards.map(card => card.category).sort(), ['new-weapon', 'stat', 'weapon-upgrade']);
+  for (const language of ['en', 'ko']) {
+    const t = createTranslator(language);
+    for (const card of survivors.run.cards) {
+      assert.ok(t(`draft.category.${card.category}`).trim());
+      assert.ok(t(`item.${card.id}.title`).trim());
+      assert.ok(t(`item.${card.id}.copy`).trim());
+    }
+    for (const id of STAT_IDS) assert.ok(t(`item.${id}.copy`).trim());
+    for (const id of ['coast-elite-squad', 'armored-transport', 'siege-elite-ambush', 'escort-commander', 'ace']) {
+      const label = t(`encounter.${id}`);
+      assert.ok(label.trim());
+      assert.match(t('survivor.encounterHp', { name: label }), /HP|체력/);
+    }
+    for (const id of ['atk', 'def', 'aspd', 'spd']) assert.equal(t(`survivor.${id}`), id.toUpperCase());
+    assert.equal(t('survivor.level', { level: 1 }), 'LV 1');
+    assert.doesNotMatch(`${t('menu.survivors.copy')}${t('objective.survivors')}${t('checkpoint.prompt')}`, /wave|phase|휴식|공세/i);
   }
 });
 

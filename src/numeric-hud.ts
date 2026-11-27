@@ -1,7 +1,6 @@
 import { playerBand } from './bands.ts';
 import { reversalCharge } from './cockpit.ts';
 import { HUD_ALTITUDE_BAND_KEYS, HUD_CRITICAL_HULL, HUD_LOW_BOOST, HUD_LOW_HULL } from './data/hud.ts';
-import { phaseAt } from './data/phases.ts';
 import { ROLL_COOLDOWN_TICKS } from './data/roll.ts';
 import type { createTranslator, MessageKey } from './i18n.ts';
 import { canRoll, rollBoltImmune } from './roll.ts';
@@ -13,7 +12,12 @@ import type { StageState } from './stage-types.ts';
 
 type Translate = ReturnType<typeof createTranslator>;
 
-export function hudHullTone(hull: number): 'normal' | 'low' | 'critical' {
+export function hudHullTone(source: number | Pick<StageState, 'hull' | 'maxHull' | 'run'>): 'normal' | 'low' | 'critical' {
+  if (typeof source !== 'number' && source.run) {
+    const fraction = source.hull / source.maxHull;
+    return fraction <= 0.2 ? 'critical' : fraction < 0.4 ? 'low' : 'normal';
+  }
+  const hull = typeof source === 'number' ? source : source.hull;
   return hull <= HUD_CRITICAL_HULL ? 'critical' : hull < HUD_LOW_HULL ? 'low' : 'normal';
 }
 
@@ -38,9 +42,8 @@ export function hudTimer(state: Pick<StageState, 'tick' | 'run'>): string {
   return `${clockText(elapsed)} / ${clockText(total)}`;
 }
 
-export function hudPhaseKey(state: Pick<StageState, 'tick' | 'run'>): MessageKey {
-  if (state.run) return `phase.${phaseAt(state.tick / TICKS_PER_SECOND).id}`;
-  return state.tick < bossTick(state) ? 'hud.phaseLegacy' : 'phase.ace';
+export function hudPhaseKey(state: Pick<StageState, 'tick' | 'run'>): MessageKey | null {
+  return state.run ? null : state.tick < bossTick(state) ? 'hud.phaseLegacy' : 'phase.ace';
 }
 
 function setDisabled(button: HTMLElement, ready: boolean): void {
@@ -104,7 +107,7 @@ export class NumericHud {
   update(state: StageState, t: Translate, loopReady: boolean): void {
     const el = this.el, translated = this.translate !== t;
     this.translate = t;
-    if (state.hull !== this.hull || state.maxHull !== this.maxHull) {
+    if (!state.run && (state.hull !== this.hull || state.maxHull !== this.maxHull)) {
       this.hull = state.hull;
       this.maxHull = state.maxHull;
       const tone = hudHullTone(state.hull);
@@ -145,7 +148,11 @@ export class NumericHud {
       el.altMarker.style.top = `${(ceiling - markerAltitude) * 100 / (ceiling - MIN_ALTITUDE)}%`;
     }
 
-    this.updateProgress(state, t, translated);
+    if (!state.run) this.updateProgress(state, t, translated);
+    if (translated || this.view !== state.view) {
+      el.view.textContent = t(`view.${state.view}`);
+      this.view = state.view;
+    }
     this.readiness(el.loop, el.touchLoop, loopReady, reversalCharge(state), 'control.loop', t, translated);
 
     const rollReady = canRoll(state);
@@ -174,12 +181,8 @@ export class NumericHud {
     }
     const phase = hudPhaseKey(state);
     if (translated || this.phase !== phase) {
-      el.phase.textContent = t(phase);
+      el.phase.textContent = phase ? t(phase) : '';
       this.phase = phase;
-    }
-    if (translated || this.view !== state.view) {
-      el.view.textContent = t(`view.${state.view}`);
-      this.view = state.view;
     }
   }
 }

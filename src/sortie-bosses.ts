@@ -1,5 +1,6 @@
 import { HIT_WINDOW, STEP, TICKS_PER_SECOND, TWIN_CONE, angleTo, clamp, fireHostile } from './stage-combat.ts';
-import { CARRIER_TUNING } from './data/chest-tuning.ts';
+import { SURVIVOR_MINIBOSSES } from './data/encounters.ts';
+import { HOSTILE_BOLT_LIFE } from './data/hostile-fire.ts';
 import { HEAT_TIERS } from './data/meta.ts';
 import { HOSTILE_SHOT_LIMIT } from './data/run-balance.ts';
 import { scaleTravel } from './data/speed.ts';
@@ -9,15 +10,6 @@ import type { CombatEvents } from './hostile-events.ts';
 import { THREAT_BUDGET, type ThreatRequest } from './threat-budget.ts';
 import type { Enemy, Ground, Position, SortieMiniboss, SortieMinibossCue, StageState } from './stage-types.ts';
 import { add3d, distance3d, normalize3d, scale3d, type SpatialPoint, type SpatialVector } from './spatial.ts';
-
-export const SORTIE_MINIBOSS_CUES: readonly SortieMinibossCue[] = [
-  { id: 'armored-transport', kind: 'midboss', startTick: 205 * TICKS_PER_SECOND,
-    maxDurationTicks: 30 * TICKS_PER_SECOND, threatSource: 'midboss:armored-transport' },
-  { id: 'escort-commander', kind: 'midboss', startTick: 400 * TICKS_PER_SECOND,
-    maxDurationTicks: 30 * TICKS_PER_SECOND, threatSource: 'midboss:escort-commander' },
-];
-
-export const SORTIE_REST_TICKS = 15 * TICKS_PER_SECOND;
 
 export type ThreatSpendRequest = ThreatRequest;
 export type ThreatSpendHook = (state: StageState, request: ThreatSpendRequest) => boolean;
@@ -41,8 +33,10 @@ const DURATION = {
   commanderCharge: 3 * TICKS_PER_SECOND,
   commanderRecover: 3 * TICKS_PER_SECOND,
   line: 4 * TICKS_PER_SECOND,
+  attackWarning: 34,
   attackCadence: 5 * TICKS_PER_SECOND,
 };
+const ESCORT_SIDES = [-1, 1, 0] as const;
 function playerPoint(state: StageState): SpatialPoint {
   return { x: state.player.x, z: state.player.z, alt: state.player.altitude };
 }
@@ -91,26 +85,29 @@ function escortPosition(state: StageState, actor: Enemy, side: number, ground: G
   return { ...position, alt: clamp(actor.alt, floor, flightCeiling(terrain, true)) };
 }
 
-function createEscorts(state: StageState, boss: SortieMiniboss, actor: Enemy, ground: Ground): [number, number] {
-  return [-1, 1].map(side => {
+function createEscorts(state: StageState, boss: SortieMiniboss, actor: Enemy, ground: Ground): number[] {
+  const tuning = SURVIVOR_MINIBOSSES[boss.cue.id];
+  const sides = HEAT_TIERS[state.heat].carrierEscort ? ESCORT_SIDES : ESCORT_SIDES.slice(0, 2);
+  return sides.map(side => {
     const position = escortPosition(state, actor, side, ground);
     const escort = makeEnemy(state, position.x, position.z, 2, 'interceptor');
     Object.assign(escort, position, {
+      hp: tuning.escortHp, maxHp: tuning.escortHp, survivorShotDamage: tuning.escortShotDamage,
       vx: actor.vx, vz: actor.vz, yaw: actor.yaw,
       shotAt: Number.MAX_SAFE_INTEGER, maneuverAt: Number.MAX_SAFE_INTEGER,
       sortieBoss: { eventId: boss.cue.id, id: boss.cue.id, startTick: boss.cue.startTick, role: 'escort' as const },
     });
     state.enemies.push(escort);
     return escort.id;
-  }) as [number, number];
+  });
 }
 
 function moveEscorts(state: StageState, boss: SortieMiniboss, actor: Enemy, ground: Ground): void {
-  for (const id of boss.escortIds) {
+  for (const [index, id] of boss.escortIds.entries()) {
     const escort = state.enemies.find(enemy => enemy.id === id && enemy.hp > 0);
     if (!escort) continue;
     const previous = { x: escort.x, z: escort.z };
-    const target = escortPosition(state, actor, id === boss.escortIds[0] ? -1 : 1, ground);
+    const target = escortPosition(state, actor, ESCORT_SIDES[index], ground);
     const dx = target.x - escort.x, dz = target.z - escort.z;
     const distance = Math.hypot(dx, dz);
     const correction = Math.min(scaleTravel(65), distance * 1.4);
@@ -150,9 +147,10 @@ export function startSortieMiniboss(state: StageState, ground: Ground, hooks: So
   const terrain = ground(position.x, position.z), floor = terrain + 22;
   const actor = makeEnemy(state, position.x, position.z, 2, 'bomber');
   actor.alt = clamp(p.altitude, floor, flightCeiling(terrain, true));
-  const carrierId = cue.id === 'armored-transport' ? 'first-evolution' : 'second-evolution';
-  actor.hp = Math.round(CARRIER_TUNING[carrierId].hp * HEAT_TIERS[state.heat].armorScale);
-  actor.carrier = carrierId;
+  const tuning = SURVIVOR_MINIBOSSES[cue.id];
+  actor.hp = actor.maxHp = tuning.hp;
+  actor.carrier = tuning.chest;
+  actor.survivorShotDamage = tuning.shotDamage;
   actor.sortieBoss = { eventId: cue.id, id: cue.id, startTick: cue.startTick, role: 'leader' };
   actor.shotAt = Number.MAX_SAFE_INTEGER;
   actor.maneuverAt = Number.MAX_SAFE_INTEGER;
@@ -163,7 +161,7 @@ export function startSortieMiniboss(state: StageState, ground: Ground, hooks: So
     cue, actorId: actor.id, phase: cue.id === 'armored-transport' ? 'cross' : 'charge',
     phaseStartedAt: state.tick, side, lineUntil: null, nextThreatAt: cue.startTick
       + (cue.id === 'armored-transport' ? DURATION.transportCross : TICKS_PER_SECOND),
-    escortIds: [0, 0], endTick: null, outcome: null,
+    escortIds: [], endTick: null, outcome: null,
   };
   state.sortieBoss = runtime;
   runtime.escortIds = createEscorts(state, runtime, actor, ground);
@@ -258,20 +256,31 @@ function advancePhase(state: StageState, boss: SortieMiniboss, actor: Enemy): vo
 
 const WEAPON_RANGE = 175;
 
-function fireEscortVolley(state: StageState, boss: SortieMiniboss, actor: Enemy, hooks: SortieBossHooks,
-  events?: CombatEvents): boolean {
-  const points: 1 | 2 = boss.cue.id === 'armored-transport' ? 2 : 1;
-  const escorts = boss.cue.id === 'armored-transport'
-    ? boss.escortIds.map(id => state.enemies.find(enemy => enemy.id === id && enemy.hp > 0)).filter((enemy): enemy is Enemy => !!enemy)
-    : [];
-  const sources = boss.cue.id === 'armored-transport' ? escorts : [actor];
-  if (!sources.length || state.shots.filter(shot => shot.kind === 'hostile').length + sources.length > HOSTILE_SHOT_LIMIT) return false;
-  const bearing = Math.atan2(actor.x - state.player.x, actor.z - state.player.z);
-  if (!hooks.trySpendThreat(state, { tick: state.tick, source: boss.cue.threatSource, points, bearing })) return false;
-  for (const source of sources) {
-    fireHostile(state, { x: source.x, z: source.z, alt: source.alt, kind: 'bomber' }, scaleTravel(90), 0, events);
+function advanceSortieVolley(state: StageState, boss: SortieMiniboss, actor: Enemy, hooks: SortieBossHooks,
+  events?: CombatEvents): void {
+  const escorts = state.enemies.filter(enemy => enemy.hp > 0 && boss.escortIds.includes(enemy.id));
+  if (actor.tell?.kind === 'gun') {
+    if (state.tick < actor.tell.until) return;
+    for (const source of [actor, ...escorts]) {
+      delete source.tell;
+      fireHostile(state, source, scaleTravel(90), 0, events);
+    }
+    boss.nextThreatAt = state.tick + DURATION.attackCadence;
+    return;
   }
-  return true;
+  const sources = [actor, ...escorts];
+  const fireAt = state.tick + DURATION.attackWarning;
+  const bearing = Math.atan2(actor.x - state.player.x, actor.z - state.player.z);
+  if (state.shots.filter(shot => shot.kind === 'hostile').length + sources.length > HOSTILE_SHOT_LIMIT
+    || !hooks.trySpendThreat(state, { tick: fireAt, source: boss.cue.threatSource, points: escorts.length ? 2 : 1, bearing,
+      activeFromTick: state.tick, activeUntilTick: fireAt + Math.ceil(HOSTILE_BOLT_LIFE * TICKS_PER_SECOND) })) {
+    boss.nextThreatAt = state.tick + THREAT_BUDGET.spacingTicks;
+    return;
+  }
+  for (const source of sources) {
+    source.tell = { kind: 'gun', started: state.tick, until: fireAt };
+    events?.tell?.('gun', source.x, source.z, source.alt);
+  }
 }
 
 export function advanceSortieMiniboss(state: StageState, ground: Ground, hooks: SortieBossHooks,
@@ -279,15 +288,11 @@ export function advanceSortieMiniboss(state: StageState, ground: Ground, hooks: 
   const boss = state.sortieBoss;
   if (!boss || boss.outcome) return;
   const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
-  if (!actor) return;
+  if (!actor || actor.hp <= 0 || state.tick >= boss.cue.startTick + boss.cue.maxDurationTicks) return;
   advancePhase(state, boss, actor);
   moveActor(state, boss, actor, ground);
   moveEscorts(state, boss, actor, ground);
-  const attackDelay = boss.cue.id === 'armored-transport' ? DURATION.transportCross : TICKS_PER_SECOND;
-  if (state.tick >= boss.nextThreatAt && state.tick >= boss.cue.startTick + attackDelay) {
-    const fired = fireEscortVolley(state, boss, actor, hooks, events);
-    boss.nextThreatAt = state.tick + (fired ? DURATION.attackCadence : THREAT_BUDGET.spacingTicks);
-  }
+  if (state.tick >= boss.nextThreatAt) advanceSortieVolley(state, boss, actor, hooks, events);
 }
 
 export function settleSortieMiniboss(state: StageState, actor: Enemy, hooks: SortieBossHooks,

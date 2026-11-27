@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { billXpScale, createBillState, finishBillTick, noteBillKill, noteBillPickup, startBillTick } from '../src/bills.ts';
-import { BILLS, BILL_UNPAID_XP_SCALE } from '../src/data/items.ts';
+import { BILLS, BILL_UNPAID_XP_SCALE, WEAPONS } from '../src/data/items.ts';
 import { advanceFlares, advanceShots, hurtPlayer, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { makeEnemy } from '../src/stage-enemies.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
@@ -137,6 +137,15 @@ test('High Recovery counts physical orb collections at every altitude', () => {
   assert.deepEqual(finishBillTick(state), { definition: BILLS[3], paid: true });
 });
 
+test('High Recovery applies a 15 hull repair on payment', () => {
+  const state = game();
+  beat(state, 345);
+  state.hull = 71;
+  state.bills.active.progress = 10;
+  stepStage(state);
+  assert.equal(state.hull, 86);
+});
+
 test('Full Repayment requires both 25 kills and 20 seconds since the latest hit in the Bill', () => {
   const state = game();
   beat(state, 450);
@@ -184,12 +193,12 @@ test('Bill interest reduces collected XP until the next live offer', () => {
 test('a successful damage tick marks Full Repayment and Ejector revives once', () => {
   const state = game();
   state.hangar = { ...state.hangar, ejector: true };
-  state.maxHull = 11;
+  state.maxHull = 115;
   state.hull = 1;
   beat(state, 450);
   hurtPlayer(state);
   assert.equal(state.lastHitTick, state.tick);
-  assert.equal(state.hull, 6);
+  assert.equal(state.hull, 58);
   assert.equal(state.ejectorUsed, true);
   state.tick++;
   hurtPlayer(state);
@@ -207,12 +216,14 @@ test('rear collateral and delayed flare damage retain the source of a genuine pu
   const p = state.player;
   beat(state, 255);
   const tail = makeEnemy(state, p.x, p.z - 30, 1, 'hound');
+  const flareDamage = WEAPONS.phoenix.tuning.damage;
+  tail.hp = 3 * flareDamage;
   tail.vz = 16;
   const flare = { x: tail.x, z: tail.z, alt: tail.alt, vx: 0, vz: 0, vy: 0, born: state.tick };
   state.flares.push(flare);
   state.enemies.push(tail);
   advanceFlares(state, () => 35);
-  assert.equal(tail.hp, 2);
+  assert.equal(tail.hp, 2 * flareDamage);
   assert.deepEqual(tail.burnCredit, { weapon: 'phoenix', rear: true });
   p.yaw = Math.PI;
   for (let i = 0; i < 2; i++) {
@@ -231,7 +242,7 @@ test('Seeker credits a homing lock on its target and leaves splash kills uncredi
   const splash = makeEnemy(state, x + 8, z + 25, 1);
   state.enemies.push(target, splash);
   state.shots.push({ kind: 'seeker', weapon: 'seeker', targetId: target.id, sourceBand: 1,
-    x, z: z + 23, alt: 125, vx: 0, vy: 0, vz: 86, damage: 3, radius: 12,
+    x, z: z + 23, alt: 125, vx: 0, vy: 0, vz: 86, damage: 30, radius: 12,
     life: 1, volley: 1, nearMiss: false, lockId: null });
   advanceShots(state, () => 35);
   assert.equal(target.hp, 0);

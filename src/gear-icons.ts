@@ -439,12 +439,42 @@ const ART: Record<GearIconId, IconArt> = {
     g.rect(4, 17, 19, 18, STEEL);
     plus(g, GREEN_DARK, GREEN);
   },
-  damage(g) {
+  'stat-atk'(g) {
     g.shape([[4, 13], [11, 6], [19, 11], [20, 13], [12, 19]], ORANGE_DARK);
     g.shape([[3, 11], [11, 4], [20, 9], [12, 15]], ORANGE);
     g.line(4, 11, 11, 5, YELLOW);
     g.line(11, 5, 17, 9, ORANGE_LIGHT);
     g.shape([[11, 0], [22, 6], [22, 17], [12, 23], [22, 19], [23, 5]], RED);
+  },
+  'stat-def'(g) {
+    g.shape([[12, 1], [21, 5], [20, 15], [12, 22], [4, 15], [3, 5]], CYAN_DARK);
+    g.shape([[12, 3], [19, 6], [18, 14], [12, 19], [6, 14], [5, 6]], CYAN);
+    g.shape([[12, 3], [12, 19], [6, 14], [5, 6]], CYAN_LIGHT);
+    g.rect(10, 7, 14, 12, STEEL_SHADE);
+    g.rect(11, 8, 13, 11, WHITE);
+  },
+  'stat-aspd'(g) {
+    g.circle(12, 13, 9, STEEL_DARK);
+    g.circle(12, 11, 9, VIOLET, 2);
+    g.rect(9, 0, 15, 2, STEEL_LIGHT);
+    g.rect(11, 2, 13, 4, STEEL);
+    g.line(12, 12, 16, 7, YELLOW);
+    g.pixel(12, 12, WHITE);
+    g.line(1, 21, 9, 21, CYAN_LIGHT);
+    g.line(3, 18, 7, 18, CYAN);
+  },
+  'stat-spd'(g) {
+    for (const x of [1, 7, 13]) {
+      g.shape([[x, 5], [x + 4, 5], [x + 10, 11], [x + 4, 17], [x, 17], [x + 6, 11]], GREEN_DARK);
+      g.line(x + 4, 5, x + 10, 11, GREEN);
+      g.line(x + 10, 11, x + 4, 17, CYAN_LIGHT);
+    }
+  },
+  'stat-hp'(g) {
+    g.shape([[2, 5], [8, 3], [12, 6], [16, 3], [22, 5], [22, 12], [12, 21], [2, 12]], RED_DARK);
+    g.shape([[3, 6], [8, 4], [12, 8], [16, 4], [21, 6], [20, 11], [12, 19], [4, 11]], RED);
+    g.line(4, 7, 7, 6, ORANGE_LIGHT);
+    plus(g, RED_DARK, WHITE);
   },
   credits(g) {
     g.circle(12, 12, 10, 0x94621a);

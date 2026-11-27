@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DRAFT_RULES, WEAPON_IDS } from '../src/data/items.ts';
+import { BUFF_IDS, DRAFT_RULES, STAT_IDS, WEAPON_IDS } from '../src/data/items.ts';
 import { buildDraftCardModel, buildSlotHudModel } from '../src/loadout-model.ts';
 import { createProgression, updateRunSlots } from '../src/progression.ts';
 
 const card = (id, currentLevel, nextLevel, options = {}) => ({
-  id, currentLevel, nextLevel, maxLevel: DRAFT_RULES.maxWeaponLevel, variant: 'normal', pairHint: false, ...options,
+  id, currentLevel, nextLevel,
+  category: WEAPON_IDS.includes(id) ? currentLevel ? 'weapon-upgrade' : 'new-weapon'
+    : BUFF_IDS.includes(id) ? 'buff' : STAT_IDS.includes(id) ? 'stat' : 'supply',
+  maxLevel: DRAFT_RULES.maxWeaponLevel, variant: 'normal', pairHint: false, ...options,
 });
 
 test('acquiring a second weapon in a family previews the first bonus without changing the run', () => {
@@ -14,9 +17,10 @@ test('acquiring a second weapon in a family previews the first bonus without cha
   const model = buildDraftCardModel(card('pods', 0, 1), run, 'en');
   assert.equal(model.name, 'Wing Pods');
   assert.equal(model.family, 'ballistic');
-  assert.equal(model.levelLabel, 'NEW');
+  assert.equal(model.levelLabel, 'Lv 1');
+  assert.equal(model.categoryLabel, 'NEW WEAPON');
   assert.deepEqual(model.pips, ['gain', ...Array(6).fill('empty')]);
-  assert.deepEqual(model.setPreview, { count: 2, tier: 2, bonus: '+15% damage', text: 'Set 2: +15% damage' });
+  assert.deepEqual(model.setPreview, { count: 2, tier: 2, bonus: '+10% damage', text: 'Set 2: +10% damage' });
   assert.deepEqual(run, before);
 });
 
@@ -26,7 +30,8 @@ test('an existing weapon upgrade opens its chest evolution without adding to the
   run.buffLevels['overdrive-coil'] = 1;
   const model = buildDraftCardModel(card('twin', 6, 7), run, 'en');
   assert.equal(model.levelLabel, 'Lv 6 → 7');
-  assert.equal(model.growth, '6 shots per volley · +1 pierce');
+  assert.equal(model.growth, '5 shots per volley · +1 pierce · Base damage 15 → 18 · Base cooldown 0.33 s → 0.30 s');
+  assert.equal(model.categoryLabel, 'WEAPON UPGRADE');
   assert.deepEqual(model.pips, [...Array(6).fill('owned'), 'gain']);
   assert.deepEqual(model.evolution, { badge: 'EVOLVES', hint: 'Chest evolves Aurora Gatling' });
   assert.deepEqual(model.setPreview, { count: 1, tier: 0, bonus: '', text: 'Set 1/2' });
@@ -35,9 +40,9 @@ test('an existing weapon upgrade opens its chest evolution without adding to the
 test('weapon previews aggregate a two-rank pick and display concrete effects', () => {
   const run = createProgression(2);
   const twin = buildDraftCardModel(card('twin', 1, 3, { variant: 'overcharged' }), run, 'ko');
-  assert.equal(twin.growth, '한 번에 3발 · 관통 +1');
+  assert.equal(twin.growth, '한 번에 2발 · 관통 +1 · 기본 피해 5 → 9 · 기본 대기 시간 0.50초 → 0.43초');
   const rail = buildDraftCardModel(card('rail', 0, 2, { variant: 'overcharged' }), run, 'en');
-  assert.equal(rail.levelLabel, 'NEW · Lv 2');
+  assert.equal(rail.levelLabel, 'Lv 2');
   assert.equal(rail.growth, '150% of base width');
   assert.equal(buildDraftCardModel(card('rail', 0, 1), run, 'en').growth, '');
 });
@@ -47,7 +52,8 @@ test('a paired buff at weapon level seven is marked as ready to evolve in Korean
   run.weaponLevels.twin = 7;
   const model = buildDraftCardModel(card('overdrive-coil', 0, 1, { maxLevel: 3, pairHint: true }), run, 'ko');
   assert.equal(model.family, 'buff');
-  assert.equal(model.levelLabel, '신규');
+  assert.equal(model.categoryLabel, '버프 아이템');
+  assert.equal(model.levelLabel, '레벨 1');
   assert.deepEqual(model.evolution, { badge: '진화 가능', hint: '상자에서 오로라 개틀링 진화' });
   assert.deepEqual(model.pips, ['gain', 'empty', 'empty']);
   run.weaponLevels.twin = 6;
@@ -61,16 +67,28 @@ test('two-level risky cards distinguish both new pips and the hull cost', () => 
   const model = buildDraftCardModel(card('twin', 2, 4, { variant: 'risky' }), run, 'en');
   assert.deepEqual(model.pips, ['owned', 'owned', 'gain', 'gain', 'empty', 'empty', 'empty']);
   assert.equal(model.variantLabel, 'HIGH RISK');
-  assert.equal(model.cost, 'Costs 1 hull');
+  assert.equal(model.cost, 'Costs 10 HP');
 });
 
-test('a capped power card shows its actual credits reward without promising another level', () => {
-  const model = buildDraftCardModel(card('damage', 3, 3, { maxLevel: 3 }), createProgression(5), 'en');
+test('supply credits show the amount without promising another level', () => {
+  const model = buildDraftCardModel(card('credits', 0, 0, { maxLevel: 0 }), createProgression(5), 'en');
   assert.equal(model.icon, 'credits');
-  assert.equal(model.name, 'Spare Parts');
-  assert.equal(model.effect, 'Awards 15 credits.');
+  assert.equal(model.name, 'Salvage Bonus');
+  assert.equal(model.effect, 'Awards 25 credits.');
   assert.equal(model.levelLabel, '');
   assert.deepEqual(model.pips, []);
+});
+
+test('localized stat cards describe HP recovery and the exact final cooldown step', () => {
+  const run = createProgression(5);
+  const hp = buildDraftCardModel(card('stat-hp', 3, 4, { maxLevel: 0 }), run, 'ko');
+  assert.equal(hp.name, '최대 체력');
+  assert.equal(hp.categoryLabel, '능력치 강화');
+  assert.equal(hp.effect, '최대 체력 +15, 체력 15 회복.');
+  assert.deepEqual(hp.pips, []);
+  const cooldown = buildDraftCardModel(card('stat-aspd', 10, 11, { maxLevel: 11 }), run, 'en');
+  assert.equal(cooldown.effect, 'Weapon cooldown 0.40× → 0.35×.');
+  assert.equal(cooldown.categoryLabel, 'STAT UPGRADE');
 });
 
 test('fourth weapon and buff slots use the actual phase and rank unlock gates', () => {
@@ -101,19 +119,18 @@ test('equipped slots preserve acquisition order, show evolved weapons, and light
     level: 7, maxLevel: 7, evolved: true, family: 'ballistic' });
   assert.equal(model.buffs[0].maxLevel, 3);
   assert.deepEqual(model.families.filter(family => family.active).map(family => [family.id, family.bonus]),
-    [['ballistic', '+15% damage'], ['energy', '+15% damage']]);
+    [['ballistic', '+10% damage'], ['energy', '+10% damage']]);
   run.weaponLevels = { rail: 1, ion: 1, drones: 1, arc: 1 };
   const energy = buildSlotHudModel(run, 'en').families.find(family => family.id === 'energy');
   assert.equal(energy.nextThreshold, undefined);
-  assert.equal(energy.bonus, '+45% damage · −10% cooldown');
+  assert.equal(energy.bonus, '+30% damage · −10% cooldown');
 });
 
-test('all sixty single-rank gains are visible in English and Korean without damage or cooldown text', () => {
+test('all sixty single-rank gains are visible in English and Korean', () => {
   for (const language of ['en', 'ko']) for (const id of WEAPON_IDS) {
     for (let next = 2; next <= DRAFT_RULES.maxWeaponLevel; next++) {
       const model = buildDraftCardModel(card(id, next - 1, next), createProgression(1), language);
       assert.ok(model.growth, `${language} ${id} ${next}`);
-      assert.doesNotMatch(model.growth, /[+−]\d+% (damage|cooldown)|(?:피해|대기 시간) [+−]\d+%/);
     }
   }
 });

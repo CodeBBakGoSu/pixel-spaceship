@@ -425,7 +425,6 @@ test('a lethal Ace hit on the 10:00 deadline tick still clears the sortie', () =
   const player = state.player;
   state.tick = RUN_END_TICK - 1;
   state.enemies = [];
-  state.sortieLullUntil = RUN_END_TICK + 1;
   state.twinAt = state.podsAt = state.strafeAt = Number.MAX_SAFE_INTEGER;
   state.shots = [{
     kind: 'twin', x: player.x, z: player.z + 5, alt: MAX_ALTITUDE,

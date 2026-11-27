@@ -1,7 +1,8 @@
 import { scaleTravel } from './speed.ts';
 
 export const ACE = {
-  hull: { legacy: 42, survivors: 1200, heatArmorScale: 1.2 },
+  hull: { legacy: 42, survivors: 2200, heatArmorScale: 1.2 },
+  survivors: { shotDamage: 24, projectileSpeedScale: 1.2, fireIntervalScale: 0.75 },
   phaseHealth: { cover: 0.66, desperate: 0.33 },
   entry: { ticks: 120, bend: 0.23 },
   flight: {

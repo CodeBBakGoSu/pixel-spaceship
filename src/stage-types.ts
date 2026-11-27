@@ -7,6 +7,7 @@ import type { FlightBand } from './bands.ts';
 import type { ChestId, DraftChoiceId, EvolutionId, GearId, WeaponId } from './data/items.ts';
 import type { GnatVariant, RunPhase, SwarmEventKind } from './data/phases.ts';
 import type { ChestState } from './chests.ts';
+import type { EliteSquadId } from './data/encounters.ts';
 import type { BillState } from './bills.ts';
 import type { Profile, RunMetrics, hangarLoadout } from './meta.ts';
 import type { RunProgression } from './progression.ts';
@@ -131,6 +132,8 @@ export type Enemy = Position & {
   introAttackDone?: true;
   eventFlight?: Point;
   carrier?: ChestId;
+  eliteSquad?: EliteSquadId;
+  survivorShotDamage?: number;
   sortieBoss?: { eventId: string; id: SortieMinibossKind; startTick: number; role: 'leader' | 'escort' };
   killCredit?: KillCredit;
   maneuverAt: number;
@@ -308,7 +311,7 @@ export type SortieMiniboss = {
   side: -1 | 1;
   lineUntil: number | null;
   nextThreatAt: number;
-  escortIds: [number, number];
+  escortIds: number[];
   endTick: number | null;
   outcome: 'defeated' | 'retreated' | null;
 };
@@ -433,7 +436,6 @@ export type StageState = {
   effects: Effect[];
   boss: Ace | null;
   sortieBoss?: SortieMiniboss | null;
-  sortieLullUntil?: number;
   suppressedSwarmEvents?: number[];
   lock: Lock | null;
   wrongLayer: { id: number; since: number } | null;

@@ -39,7 +39,7 @@
   <div id="control-backdrop" aria-hidden="true"></div>
   <header class="hud" data-label="aria.hud">
     <div class="numeric-hud">
-      <div class="hud-readout hud-hull">
+      <div class="hud-readout hud-hull legacy-readout">
         <span class="hud-caption"><strong id="hull-warning" data-i18n="hud.hpLow" hidden></strong><span data-i18n="hud.hp"></span></span>
         <b id="hull-value"></b><span id="hull-bars" class="hud-meter hull-bars" aria-hidden="true"><i id="hull-fill"></i></span>
       </div>
@@ -54,29 +54,58 @@
         <span class="hud-caption" data-i18n="hud.altitude"></span>
         <span class="hud-altitude"><b id="alt-number"></b><small id="alt-band"></small></span>
       </div>
-      <div class="hud-readout hud-xp">
+      <div class="hud-readout hud-xp legacy-readout">
         <span id="xp-label" class="hud-caption"></span><b id="xp-value"></b>
         <span class="hud-meter" aria-hidden="true"><i id="xp-bar"></i></span>
       </div>
       <div class="hud-view">
-        <span id="view-label"></span><span id="hull-shield" data-i18n="hud.shield" hidden></span>
+        <span id="view-label"></span><span id="hull-shield" class="legacy-readout" data-i18n="hud.shield" hidden></span>
       </div>
       <div class="hud-clock">
-        <strong id="segment-timer"></strong><span id="hud-phase"></span>
+        <strong id="segment-timer" class="legacy-readout"></strong><span id="hud-phase" class="legacy-readout"></span>
         <div class="hud-keys">
           <span id="loop-status" class="hud-key" role="img"><kbd data-i18n="hud.keySpace"></kbd></span>
           <span id="roll-status" class="hud-key" role="img"><kbd data-i18n="hud.keyRoll"></kbd></span>
         </div>
       </div>
     </div>
-    <div class="scorebox"><span data-i18n="hud.score"></span><strong id="score"></strong><small id="salvage" data-tooltip="hud.salvage"></small>
-      <span id="bill-count" class="bill-count" data-label="menu.summary.bills" data-tooltip="menu.summary.bills" hidden><b></b></span>
-    </div>
+    <div class="scorebox legacy-readout"><span data-i18n="hud.score"></span><strong id="score"></strong><small id="salvage" data-tooltip="hud.salvage"></small></div>
   </header>
-  <aside id="sortie-strip" class="sortie-strip" data-label="stageHud.label" hidden>
-    <div class="sortie-clock"><strong id="sortie-phase" hidden></strong><time id="ace-countdown"></time></div>
-    <div id="loadout-hud" class="loadout-hud" hidden></div>
-  </aside>
+  <section id="survivor-hud" data-label="aria.hud" hidden>
+    <div class="survivor-xp">
+      <div id="survivor-xp" class="survivor-meter" role="progressbar" data-label="survivor.xp" aria-valuemin="0"></div>
+      <strong id="survivor-level"></strong>
+    </div>
+    <div class="survivor-status">
+      <div><span data-i18n="survivor.time"></span><time id="survivor-time"></time></div>
+      <div><span data-i18n="survivor.kills"></span><strong id="survivor-kills"></strong></div>
+      <div><span data-i18n="survivor.credits"></span><strong id="survivor-credits"></strong></div>
+    </div>
+    <div id="survivor-encounter" class="survivor-encounter" hidden>
+      <div class="survivor-encounter-header">
+        <strong id="survivor-encounter-name" role="status"></strong>
+        <span id="survivor-encounter-value" aria-hidden="true"></span>
+      </div>
+      <div id="survivor-encounter-hp" class="survivor-meter" role="progressbar" aria-valuemin="0"></div>
+    </div>
+    <div class="survivor-combat">
+      <div class="survivor-hull">
+        <div class="survivor-hull-line">
+          <span id="survivor-hp-label" data-i18n="survivor.hp"></span>
+          <span id="survivor-shield" data-i18n="hud.shield" hidden></span>
+          <strong id="survivor-hp-value" aria-hidden="true"></strong>
+        </div>
+        <div id="survivor-hp" class="survivor-meter" role="progressbar" aria-labelledby="survivor-hp-label" aria-valuemin="0"></div>
+      </div>
+      <ul id="survivor-weapons" data-label="loadout.weapons"></ul>
+      <dl class="survivor-stats">
+        <div><dt data-i18n="survivor.atk" data-label="item.stat-atk.title"></dt><dd id="survivor-atk"></dd></div>
+        <div><dt data-i18n="survivor.def" data-label="item.stat-def.title"></dt><dd id="survivor-def"></dd></div>
+        <div><dt data-i18n="survivor.aspd" data-label="item.stat-aspd.title"></dt><dd id="survivor-aspd"></dd></div>
+        <div><dt data-i18n="survivor.spd" data-label="item.stat-spd.title"></dt><dd id="survivor-spd"></dd></div>
+      </dl>
+    </div>
+  </section>
   <button class="touch-pause" id="touch-pause" type="button" data-label="control.pause" hidden>Ⅱ</button>
   <button class="audio-toggle" id="audio-toggle" type="button" aria-pressed="false" hidden>
     <span class="speaker-icon" aria-hidden="true"></span>
@@ -123,6 +152,7 @@
       <p id="card-copy"></p>
       <div id="rank-display" class="rank-display" hidden></div>
       <div id="run-summary" class="run-summary" hidden></div>
+      <div id="loadout-hud" class="loadout-hud" hidden></div>
       <div id="checkpoint-prompt" class="checkpoint-prompt" hidden>
         <p id="checkpoint-copy"></p>
         <button type="button" id="checkpoint-resume" data-i18n="checkpoint.resume"></button>
