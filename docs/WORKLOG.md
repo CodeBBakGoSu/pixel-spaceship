@@ -12,7 +12,8 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 6. Keep determinism: render-only changes must keep replay hashes identical; gameplay changes update golden hashes on purpose and re-run `npm run sim -- --profile skilled|average|weak --seeds 100`.
 
 ## Current state
-- `dev1.2-ui-balance`의 `52fc18f`에서 생존자 HUD, 100 HP, 4종 강화 카드, 정예·보스 일정을 개편했다. 100시드 재검증에서 레벨업 중앙값은 숙련 38회, 평균 38회, 초보 39회다. 평균 Ace 격파율 100%는 목표 상한 80%를 넘었다. [개편 사양과 검증 결과](UI_BALANCE_OVERHAUL.md)
+- `dev1.2-ui-balance`의 `c3c8d4b`에서 생존자 난이도 2차 조정을 마쳤다. 격납고 강화 없이 데스크톱 Heat 0에서 100시드씩 돌려 숙련 59%, 평균 16%, 초보 0%가 Ace를 격파했다. [개편 사양과 검증 결과](UI_BALANCE_OVERHAUL.md#final-zero-hangar-benchmark)
+- 평균 첫 진화 중앙값은 4:00이며, 5:00까지 진화한 출격은 17회에서 63회로 늘었다. 같은 30시드에서 중급 격납고 강화는 평균 조종사의 클리어를 3회에서 8회로 늘렸다. [격납고 비교](UI_BALANCE_OVERHAUL.md#mid-tier-hangar-probe)
 - [한국어 위키](wiki/README.md): 공개판·개발판·실험을 구분하는 진입점. 아래 수치와 작업 번호는 각 기준 커밋 당시 기록이며, 계획 작업 #7(스웜)은 GitHub PR #7(Ace 회피)과 다르다.
 - `dev1.2` 통합 후보는 `renderer-proto` `2befca5`(PR #10–#17의 10분 연속 비행 개편·분별 적/중간보스·선택 VFX·모바일 cue·Ace 난도)와 `dev1.0` `d7feaf5`(P1 타격음·상자 연출·탄 궤적, 진단 도구)를 합친다. XP/Seeker/Twin 실험은 dev1.0과 같이 기본값으로 되살리지 않으며 `main`은 그대로다. 통합본 검증: `npm test` 793/793, `npm run build` 통과. 이 병합만의 100시드 시뮬과 실기기 FPS는 미측정이다.
 - 다음 기능(설계만 완료): P0 무기 자체의 강점과 약점 → P1 타격음·상자 잭팟·탄 궤적 → P2 패배 후 격납고 강화·일반 무기 풀 확장. [담당별 인수 기준](SURVIVORS_PLAN.md#pillars). 기존 #1·2·4·8 검증은 병행하며 세 기능의 체감·수치는 아직 측정하지 않음.
@@ -25,6 +26,12 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 - Stage C and its pursuit follow-up are merged; the latest integrated pilot pursuit result is in `docs/BALANCE_NOTES.md`. Current plan order: #5 damage/mass-kill feedback merged; #6 Armored/Sting Gnat merged; #7 swarm event/recovery magnet merged.
 
 ## Log
+
+### 2026-11-27 KST · 비행기게임봇 (Codex) · `dev1.2-ui-balance` (`c3c8d4b9183065bdd7bbef2bcd855b8d60b66b8f`)
+
+- Ace와 일반 적 탄이 플레이어 속도와 탄의 비행 시간을 반영하도록 조준을 고쳤다. 정예와 중간보스의 공격을 강화했다. 최대 HP 카드는 두 장까지 받고, 첫 진화 상자는 4:00부터 조건을 채우면 진화할 수 있다.
+- 100시드씩 검증한 숙련·평균·초보의 클리어는 59·16·0회다. 클리어한 숙련·평균 출격의 레벨업 중앙값은 38회다. Ace 교전 중앙값은 36.1초·34.6초·26.2초다. [측정 결과](UI_BALANCE_OVERHAUL.md#final-zero-hangar-benchmark)
+- 테스트 837/837과 빌드를 통과했다. 기존 5185 미리보기가 새 빌드를 제공한다. 로컬 작업을 마쳤고 다음 확인은 직접 조작하는 Ace 교전이다. [미리보기](http://100.92.76.1:5185/)
 
 ### 2026-11-27 KST · 비행기게임봇 (Codex) · `dev1.2-ui-balance` (`52fc18f965ce183de8d0f8a72953e3540419d05b`)
 

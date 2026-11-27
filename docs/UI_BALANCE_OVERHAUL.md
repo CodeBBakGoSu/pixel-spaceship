@@ -191,6 +191,8 @@ The paired probe gained five clears, or 16.7 percentage points. Cleared mid-tier
 
 `npm test` passed 837/837. Survivors seed 11 covers the full fight with rendering aids on and off. Its updated terminal hash is `0a9165bd1af44eed4833c2b5255b52501c49d06cac1e808a3bf23beb255d0423`. Legacy seed 1 reproduced `1ba96a2d9956f3bcb8c10a6ccf51a4db02e523d41d6132b8fa2f4658a12942d5`.
 
+`npm run build -- --configLoader runner` passed. The existing port-5185 preview served the rebuilt HTML, JavaScript, and CSS byte for byte. Chromium verified the 28,000 HP Ace bar, 100 HP Hawk, XP bar, and DEF draft selection at 1280×720 and 390×844.
+
 ## First-pass preview captures
 
 | PNG | Viewport | Query |
