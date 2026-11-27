@@ -5,7 +5,7 @@ export const WEAPON_IDS = ['twin', 'pods', 'seeker', 'rail', 'flak', 'ion', 'dro
 export const BUFF_IDS = ['overdrive-coil', 'hull-plating', 'magnet-core', 'band-lens', 'vector-thrusters',
   'flare-bay', 'ordnance-rack', 'fire-control', 'capacitor', 'salvage-beacon'] as const;
 export const STAT_IDS = ['stat-atk', 'stat-def', 'stat-aspd', 'stat-spd', 'stat-hp'] as const;
-export const OVERFLOW_IDS = ['credits', 'repair'] as const;
+export const OVERFLOW_IDS = ['credits', 'repair', 'refuel'] as const;
 
 export type WeaponId = typeof WEAPON_IDS[number];
 export type BuffId = typeof BUFF_IDS[number];
@@ -19,8 +19,8 @@ export const STAT_UPGRADES = {
   'stat-def': { perLevel: 1, maxLevel: 10 },
   'stat-aspd': { perLevel: 0.06, maxLevel: 11, minimum: 0.35 },
   'stat-spd': { perLevel: 0.06, maxLevel: 6 },
-  'stat-hp': { perLevel: 15, maxLevel: null },
-} as const satisfies Record<StatId, { perLevel: number; maxLevel: number | null; minimum?: number }>;
+  'stat-hp': { perLevel: 15, maxLevel: 2 },
+} as const satisfies Record<StatId, { perLevel: number; maxLevel: number; minimum?: number }>;
 
 type Coverage = 'forward-and-below' | 'same-band' | 'adjacent-homing' | 'vertical-blast'
   | 'climb-curtain' | 'tilted-orbit' | 'falling' | 'adjacent-chain';
@@ -209,7 +209,8 @@ export const STARTER_SHIP = { id: 'hawk', weapon: 'twin' } as const satisfies { 
 export const DRAFT_RULES = {
   cardCount: 3, baseSlots: 3, maxSlots: 4, weaponUnlockTick: 4 * 60 * 60, buffUnlockRank: 3,
   maxWeaponLevel: 7, maxBuffLevel: 3, rerolls: 1, maxRerolls: 3, maxBanishes: 2, maxSkips: 2,
+  evolutionBuffPriorityLevel: 4,
   overchargedChance: 0.08, riskyChance: 0.15, riskHull: 10, repairHull: 15,
   creditReward: 25,
-  xpBase: 14, xpPerLevel: 2.4, xpLateStartLevel: 14, xpLatePerLevel: 7,
+  xpBase: 14, xpPerLevel: 2.4, xpLateStartLevel: 14, xpLatePerLevel: 9,
 } as const;

@@ -485,6 +485,13 @@ const ART: Record<GearIconId, IconArt> = {
     g.rect(8, 8, 14, 9, ORANGE_LIGHT);
     g.rect(8, 13, 14, 14, ORANGE_LIGHT);
   },
+  refuel(g) {
+    g.shape([[8, 2], [16, 2], [19, 5], [19, 20], [16, 22], [8, 22], [5, 20], [5, 5]], STEEL_DARK);
+    g.rect(7, 6, 17, 18, CYAN_DARK);
+    g.rect(8, 7, 10, 17, CYAN);
+    g.rect(6, 4, 18, 5, STEEL_LIGHT);
+    lightning(g, YELLOW);
+  },
   chest(g) {
     g.shape([[2, 8], [5, 4], [18, 4], [21, 8], [21, 19], [2, 19]], STEEL_SHADE);
     g.rect(3, 8, 20, 12, STEEL);

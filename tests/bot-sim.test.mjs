@@ -62,6 +62,15 @@ test('failed altitude decisions preserve Ace-fight dodge climb for every profile
   }
 });
 
+test('a Survivors pilot with a longer dodge horizon reacts before a weak pilot', () => {
+  const state = acePursuitStage(1, 125), { x, z, altitude } = state.player;
+  state.speed = state.player.vz = 88;
+  state.shots.push({ x, z: z + 110, alt: altitude, vx: 0, vz: -260, kind: 'hostile', life: 1,
+    damage: 12, volley: 0, nearMiss: false, lockId: null });
+  assert.equal(createBot('skilled', 1)(state).climb, 1);
+  assert.equal(createBot('weak', 1)(state).climb, 0);
+});
+
 test('inactive stages still return no bot controls', () => {
   const stage = acePursuitStage(1, 180);
   stage.phase = 'lost';
@@ -69,6 +78,23 @@ test('inactive stages still return no bot controls', () => {
   stage.phase = 'playing';
   stage.paused = true;
   assert.deepEqual(createBot('average', 1)(stage), {});
+});
+
+test('skilled pilots save rerolls for low hull hands without a repair or hull upgrade', () => {
+  const draft = seed => createStage(parseStageOptions(`?fixture=draft&mode=survivors&seed=${seed}`));
+  const stage = draft(1);
+  const pilot = createBot('skilled', 1);
+  assert.ok(pilot(stage).pick);
+  stage.hull = 41;
+  const input = pilot(stage);
+  assert.deepEqual(input, { reroll: true });
+  stepStage(stage, input);
+  assert.equal(stage.run.rerolls, 0);
+  assert.ok(pilot(stage).pick);
+
+  const hullHand = draft(3);
+  hullHand.hull = 41;
+  assert.deepEqual(createBot('skilled', 3)(hullHand), { pick: 'hull-plating' });
 });
 
 test('failed altitude decisions preserve absent and neutral climb commands', () => {
@@ -108,12 +134,14 @@ test('a bot returns controls without mutating stage state or consuming a game RN
 
 test('three seeds per profile make the same replay hashes and profile reports on repeat', () => {
   const args = parseSimArgs(['--profile', 'all', '--seeds', '3', '--from', '1', '--heat', '0']);
-  const first = runBatch(args), second = runBatch(args);
+  const first = runBatch(args), second = runBatch({ ...args, hangar: 'zero' });
   assert.equal(JSON.stringify(first), JSON.stringify(second));
   assert.equal(serializeSummaryCsv(first), serializeSummaryCsv(second));
   assert.deepEqual(first.profiles.map(row => row.profile), BOT_PROFILE_IDS);
   assert.equal(first.runs.length, 9);
   assert.equal(first.swarmCap, SWARM_CAPS.desktop);
+  assert.equal(first.hangar, 'zero');
+  assert.deepEqual(first.hangarUpgrades, {});
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bpeakLiveGnats\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bphaseMetrics\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstXpGainSeconds\b/);
@@ -121,16 +149,32 @@ test('three seeds per profile make the same replay hashes and profile reports on
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstLevelUpSeconds\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bfirstEvolutionSeconds\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\blevelUpsAt60Seconds\b/);
+  assert.match(serializeSummaryCsv(first).split('\n')[0], /\bmedianEndMaxHull\b/);
+  assert.match(serializeSummaryCsv(first).split('\n')[0], /\bmedianHitsTaken\b/);
+  assert.match(serializeSummaryCsv(first).split('\n')[0], /\baceFightSeconds\b/);
   assert.deepEqual(BOT_PROFILE_IDS.map(profile => first.runs.filter(run => run.profile === profile).map(run => run.outcome)), [
-    ['clear', 'clear', 'clear'],
-    ['clear', 'clear', 'clear'],
-    ['clear', 'clear', 'clear'],
+    ['clear', 'clear', 'lost'],
+    ['lost', 'lost', 'lost'],
+    ['lost', 'lost', 'lost'],
   ]);
   for (const run of first.runs) {
     assert.match(run.stateHash, /^[a-f0-9]{64}$/);
     assert.ok(['clear', 'lost', 'timeout'].includes(run.outcome));
     assert.ok(run.ticks > 0 && run.survivalSeconds >= run.seconds);
     assert.equal(run.clear, run.outcome !== 'lost');
+    assert.equal(run.startingHull, 100);
+    assert.ok(run.maxHull >= run.startingHull && run.maxHull >= run.hull);
+    assert.equal(run.evolvedByFiveMinutes, run.firstEvolutionSeconds !== null && run.firstEvolutionSeconds <= 300);
+    if (run.aceFightSeconds !== null) assert.ok(run.aceFightSeconds <= run.aceSpawnToEndSeconds);
+    if (run.reachedAce) {
+      assert.ok(run.aceSpawnToEndSeconds >= 0 && run.aceSpawnToEndSeconds <= run.seconds);
+      assert.ok(run.aceHitsLanded >= 0 && run.aceHitsTaken >= 0 && run.aceHitsTaken <= run.hitsTaken);
+    } else {
+      assert.equal(run.aceFightSeconds, null);
+      assert.equal(run.aceSpawnToEndSeconds, null);
+      assert.equal(run.aceHitsLanded, null);
+      assert.equal(run.aceHitsTaken, null);
+    }
     assert.ok(run.peakLiveGnats > 0 && run.peakLiveGnats <= first.swarmCap);
     assert.deepEqual(Object.keys(run.phaseMetrics), [...new Set(PHASES.map(phase => phase.id))]);
     assert.equal(Object.values(run.phaseMetrics).reduce((sum, phase) => sum + (phase.kills ?? 0), 0), run.kills);
@@ -140,11 +184,17 @@ test('three seeds per profile make the same replay hashes and profile reports on
     assert.ok(run.levelUpsAt60Seconds === null || Number.isFinite(run.levelUpsAt60Seconds));
   }
   for (const row of first.profiles) {
+    const runs = first.runs.filter(run => run.profile === row.profile);
     assert.ok(Math.abs(row.clearRate - row.bossClearRate - row.timeoutRate) < 1e-12);
+    assert.equal(row.outcomes.aceWins + row.outcomes.deaths + row.outcomes.timeouts, row.samples);
+    assert.equal(Object.values(row.deathPhases).reduce((sum, count) => sum + count, 0), row.outcomes.deaths);
+    assert.equal(row.evolvedByFiveMinutes, runs.filter(run => run.evolvedByFiveMinutes).length);
+    assert.equal(row.aceFightSeconds.observedRuns, runs.filter(run => run.aceFightSeconds !== null).length);
+    assert.equal(row.aceHitsTaken.observedRuns, row.reachedAce);
     assert.equal(Object.values(row.endHull).reduce((sum, count) => sum + count, 0), 3);
     assert.ok(row.billsPaidPct >= 0 && row.billsPaidPct <= 100);
     assert.ok(Object.hasOwn(row.weapons, 'twin'));
-    assert.equal(row.peakLiveGnats, Math.max(...first.runs.filter(run => run.profile === row.profile).map(run => run.peakLiveGnats)));
+    assert.equal(row.peakLiveGnats, Math.max(...runs.map(run => run.peakLiveGnats)));
     assert.ok(Object.hasOwn(row.phaseMetrics, 'ace'));
     assert.ok(row.phaseMetrics.coast.reachedRuns <= row.samples);
     assert.ok(row.firstXpGainSeconds.observedRuns <= row.samples);
@@ -158,9 +208,19 @@ test('sim arguments preserve heat and cap inputs and reject misspelled flags and
   assert.deepEqual(parseSimArgs(['--profile', 'weak', '--seeds', '1', '--from', '42', '--heat', '5', '--mobile']),
     { profile: 'weak', seeds: 1, from: 42, heat: 5, mobile: true });
   for (const args of [['--profile', 'god'], ['--seeds', '0'], ['--heat', '6'], ['--from', '1.3'],
-    ['--unknown'], ['--from', '4294967295', '--seeds', '2'], ['--seeds'], ['--mobile', '--mobile']]) {
+    ['--unknown'], ['--from', '4294967295', '--seeds', '2'], ['--seeds'], ['--mobile', '--mobile'],
+    ['--hangar'], ['--hangar', 'max'], ['--hangar', 'zero', '--hangar', 'mid']]) {
     assert.throws(() => parseSimArgs(args));
   }
+});
+
+test('mid hangar applies its starting upgrades and produces a repeatable sortie', () => {
+  const args = parseSimArgs(['--profile', 'average', '--seeds', '1', '--hangar', 'mid']);
+  const first = runBatch(args);
+  assert.equal(first.hangar, 'mid');
+  assert.deepEqual(first.hangarUpgrades, { hull: 3, growth: 2, reroll: 1 });
+  assert.equal(first.runs[0].startingHull, 130);
+  assert.deepEqual(runBatch(args), first);
 });
 
 test('skilled pilots parry same-band approaches more often than average and weak pilots', () => {

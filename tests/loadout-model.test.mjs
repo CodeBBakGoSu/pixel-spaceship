@@ -81,11 +81,11 @@ test('supply credits show the amount without promising another level', () => {
 
 test('localized stat cards describe HP recovery and the exact final cooldown step', () => {
   const run = createProgression(5);
-  const hp = buildDraftCardModel(card('stat-hp', 3, 4, { maxLevel: 0 }), run, 'ko');
+  const hp = buildDraftCardModel(card('stat-hp', 2, 3, { maxLevel: 3 }), run, 'ko');
   assert.equal(hp.name, '최대 체력');
   assert.equal(hp.categoryLabel, '능력치 강화');
   assert.equal(hp.effect, '최대 체력 +15, 체력 15 회복.');
-  assert.deepEqual(hp.pips, []);
+  assert.deepEqual(hp.pips, ['owned', 'owned', 'gain']);
   const cooldown = buildDraftCardModel(card('stat-aspd', 10, 11, { maxLevel: 11 }), run, 'en');
   assert.equal(cooldown.effect, 'Weapon cooldown 0.40× → 0.35×.');
   assert.equal(cooldown.categoryLabel, 'STAT UPGRADE');

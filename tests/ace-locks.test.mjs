@@ -47,7 +47,7 @@ for (const [phase, kind] of [[1, 'gun'], [2, 'missile']]) {
     }
     step(state);
     assert.equal(ace.tell, null);
-    assert.equal(hostileShots().length, ACE_PHASES[phase][kind].length);
+    assert.equal(hostileShots().length, kind === 'gun' ? ACE.survivors.gunSpread.length : ACE_PHASES[phase].missile.length);
   });
 }
 
@@ -57,7 +57,7 @@ for (const [label, input, ticksLeft, dodged, hit] of [
   ['W + Space on release', immelmann, 0, true, false],
   ['S + Space at the opening edge', splitS, ACE.lock.dodgeTicks, true, false],
   ['barrel roll inside the window', { roll: true, turn: 1 }, 6, true, false],
-  ['S + Space one tick too early', splitS, ACE.lock.dodgeTicks + 1, false, false],
+  ['S + Space one tick too early', splitS, ACE.lock.dodgeTicks + 1, false, true],
   ['S + Space after release', splitS, -1, false, true],
   ['straight flight', {}, 0, false, true],
 ]) {

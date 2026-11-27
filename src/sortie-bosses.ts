@@ -34,7 +34,7 @@ const DURATION = {
   commanderRecover: 3 * TICKS_PER_SECOND,
   line: 4 * TICKS_PER_SECOND,
   attackWarning: 34,
-  attackCadence: 5 * TICKS_PER_SECOND,
+  attackCadence: 3 * TICKS_PER_SECOND,
 };
 const ESCORT_SIDES = [-1, 1, 0] as const;
 function playerPoint(state: StageState): SpatialPoint {

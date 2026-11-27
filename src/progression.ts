@@ -138,8 +138,12 @@ function gearCard(run: RunProgression, id: GearId, useVariants = true): DraftCar
 
 function statCard(run: RunProgression, id: StatId): DraftCard {
   const currentLevel = statLevel(run, id);
-  return { id, category: 'stat', currentLevel, nextLevel: currentLevel + 1, maxLevel: STAT_UPGRADES[id].maxLevel ?? 0,
+  return { id, category: 'stat', currentLevel, nextLevel: currentLevel + 1, maxLevel: STAT_UPGRADES[id].maxLevel,
     variant: 'normal', pairHint: false };
+}
+
+function supplyCard(id: typeof OVERFLOW_IDS[number]): DraftCard {
+  return { id, category: 'supply', currentLevel: 0, nextLevel: 0, maxLevel: 0, variant: 'normal', pairHint: false };
 }
 
 function eligibleGear(run: RunProgression) {
@@ -160,13 +164,29 @@ function eligibleGear(run: RunProgression) {
 }
 
 function eligibleStats(run: RunProgression): StatId[] {
-  return STAT_IDS.filter(id => {
-    const cap = STAT_UPGRADES[id].maxLevel;
-    return cap === null || statLevel(run, id) < cap;
-  });
+  return STAT_IDS.filter(id => statLevel(run, id) < STAT_UPGRADES[id].maxLevel);
 }
 
-function deal(run: RunProgression, keep: DraftCard[] = []): DraftCard[] {
+function firstEvolutionUpgrade(run: RunProgression, weapons: WeaponId[], buffs: BuffId[]): GearId | undefined {
+  if (Object.values(run.evolutions).some(Boolean)) return;
+  let best: GearId | undefined;
+  let fewestUpgrades = Infinity;
+  for (const weapon of WEAPON_IDS) {
+    const level = gearLevel(run, weapon);
+    if (!level) continue;
+    const buff = EVOLUTIONS[weapon].buff;
+    const missingBuff = gearLevel(run, buff) === 0;
+    const weaponUpgrades = DRAFT_RULES.maxWeaponLevel - level;
+    const upgrades = weaponUpgrades + Number(missingBuff);
+    if (!upgrades) return;
+    if (upgrades >= fewestUpgrades || (missingBuff && !buffs.includes(buff)) || (weaponUpgrades && !weapons.includes(weapon))) continue;
+    fewestUpgrades = upgrades;
+    best = missingBuff && level >= DRAFT_RULES.evolutionBuffPriorityLevel ? buff : weapon;
+  }
+  return best;
+}
+
+function deal(run: RunProgression, focusEvolution: boolean, keep: DraftCard[] = []): DraftCard[] {
   const { weapons, buffs } = eligibleGear(run);
   const stats = eligibleStats(run);
   const pools: { category: Exclude<DraftCategory, 'supply'>; ids: (GearId | StatId)[] }[] = [
@@ -175,7 +195,7 @@ function deal(run: RunProgression, keep: DraftCard[] = []): DraftCard[] {
     { category: 'stat', ids: stats },
     { category: 'buff', ids: buffs },
   ];
-  const legal: DraftChoiceId[] = [...weapons, ...buffs, ...stats];
+  const legal: DraftChoiceId[] = [...weapons, ...buffs, ...stats, ...OVERFLOW_IDS];
   const cards = keep.filter(card => legal.includes(card.id));
   const held = new Set(cards.map(card => card.id));
   const represented = new Set(cards.map(card => card.category));
@@ -189,6 +209,10 @@ function deal(run: RunProgression, keep: DraftCard[] = []): DraftCard[] {
     const weaponPools = pools.slice(0, 2).filter(pool => pool.ids.length);
     take(randomChoice(run.draftRng, randomChoice(run.draftRng, weaponPools).ids));
   }
+  if (focusEvolution && cards.length < DRAFT_RULES.cardCount) {
+    const focus = firstEvolutionUpgrade(run, weapons, buffs);
+    if (focus && !held.has(focus)) take(focus);
+  }
   while (cards.length < DRAFT_RULES.cardCount) {
     const options = pools.map(pool => ({ ...pool, ids: pool.ids.filter(id => !held.has(id)) })).filter(pool => pool.ids.length);
     if (!options.length) break;
@@ -200,16 +224,26 @@ function deal(run: RunProgression, keep: DraftCard[] = []): DraftCard[] {
   }
   for (const id of OVERFLOW_IDS) {
     if (cards.length >= DRAFT_RULES.cardCount) break;
-    cards.push({ id, category: 'supply', currentLevel: 0, nextLevel: 0, maxLevel: 0, variant: 'normal', pairHint: false });
+    if (!held.has(id)) cards.push(supplyCard(id));
   }
   return cards;
 }
 
-export function openRunDraft(run: RunProgression, canTradeHull = true): DraftCard[] {
+export function openRunDraft(run: RunProgression, canTradeHull = true, focusEvolution = false): DraftCard[] {
   if (!run.cards.length) {
     run.canTradeHull = canTradeHull;
-    run.cards = deal(run);
+    run.cards = deal(run, focusEvolution);
   }
+  return run.cards;
+}
+
+export function restoreRunDraft(run: RunProgression): DraftCard[] {
+  const hp = run.cards.find(card => card.id === 'stat-hp');
+  if (!hp || hp.maxLevel === STAT_UPGRADES['stat-hp'].maxLevel) return run.cards;
+  // Older checkpoints keep their earned HP. Only the unselected offer has changed.
+  run.cards = eligibleStats(run).includes('stat-hp')
+    ? run.cards.map(card => card === hp ? statCard(run, 'stat-hp') : card)
+    : deal(run, false, run.cards);
   return run.cards;
 }
 
@@ -249,24 +283,25 @@ export function rollBonusUpgrade(run: RunProgression, rng: { rng: number }): Dra
   const legal: GearId[] = [...weapons, ...buffs];
   const owned = legal.filter(id => gearLevel(run, id) > 0);
   const pool = owned.length ? owned : legal;
+  const stats = pool.length ? [] : eligibleStats(run);
   const card = pool.length ? gearCard(run, randomChoice(rng, pool), false)
-    : statCard(run, randomChoice(rng, eligibleStats(run)));
+    : stats.length ? statCard(run, randomChoice(rng, stats)) : supplyCard('credits');
   applyCard(run, card);
   return card;
 }
 
-export function rerollRunDraft(run: RunProgression): boolean {
+export function rerollRunDraft(run: RunProgression, focusEvolution = false): boolean {
   if (!run.cards.length || !run.rerolls) return false;
   run.rerolls--;
-  run.cards = deal(run);
+  run.cards = deal(run, focusEvolution);
   return true;
 }
 
-export function banishRunCard(run: RunProgression, id: DraftChoiceId): boolean {
+export function banishRunCard(run: RunProgression, id: DraftChoiceId, focusEvolution = false): boolean {
   if (!run.banishes || !(isWeaponId(id) || isBuffId(id)) || !run.cards.some(card => card.id === id)) return false;
   run.banishes--;
   run.banished.push(id);
-  run.cards = deal(run, run.cards.filter(card => card.id !== id));
+  run.cards = deal(run, focusEvolution, run.cards.filter(card => card.id !== id));
   return true;
 }
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ACE } from '../src/data/ace.ts';
 import { createStage, parseStageOptions, RUN_BOSS_TICK, stepStage } from '../src/stage.ts';
 import { advanceEnemyHazards, advanceShots, fireHostile, hurtEnemy, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { makeEnemy, makeGnat } from '../src/stage-enemies.ts';
@@ -10,8 +11,8 @@ const ground = () => 35;
 const stage = (mode = 'survivors') => createStage(parseStageOptions(`?mode=${mode}&seed=4&t=0`), ground);
 const tick = (seconds) => seconds * TICKS_PER_SECOND;
 const squads = [
-  { id: 'coast-elite-squad', second: 90, count: 2, hp: 120, damage: 14, chest: 'coast-supply' },
-  { id: 'siege-elite-ambush', second: 330, count: 3, hp: 320, damage: 20, chest: 'siege-supply' },
+  { id: 'coast-elite-squad', second: 90, count: 2, hp: 120, damage: 26, chest: 'coast-supply' },
+  { id: 'siege-elite-ambush', second: 330, count: 3, hp: 320, damage: 36, chest: 'siege-supply' },
 ];
 
 test('regular hull steps at each phase boundary while both Gnat hulls remain flat', () => {
@@ -36,7 +37,7 @@ test('regular hull steps at each phase boundary while both Gnat hulls remain fla
   assert.equal(makeGnat(legacy, 0, 100, 1, 'armored').hp, 3);
 });
 
-test('normal bolts, Gnat contacts, flak, and mines apply their Survivors raw damage', () => {
+test('bolts, Gnat contacts, flak, and mines apply base and late-phase Survivors damage', () => {
   for (const [kind, rawDamage] of [['patrol', 12], ['skimmer', 12], ['spotter', 16], ['bomber', 17]]) {
     const state = stage();
     const { x, z, altitude } = state.player;
@@ -45,8 +46,12 @@ test('normal bolts, Gnat contacts, flak, and mines apply their Survivors raw dam
     advanceShots(state, ground);
     assert.equal(state.hull, 100 - rawDamage);
   }
-  for (const [kind, variant, rawDamage] of [['gnat', undefined, 8], ['gnat', 'sting', 10], ['patrol', undefined, 15]]) {
+  for (const [second, kind, variant, rawDamage] of [
+    [0, 'gnat', undefined, 8], [0, 'gnat', 'sting', 10], [0, 'patrol', undefined, 15],
+    [240, 'gnat', 'sting', 15],
+  ]) {
     const state = stage();
+    state.tick = tick(second);
     const { x, z, altitude } = state.player;
     const enemy = makeEnemy(state, x, z + 2, 1, kind);
     Object.assign(enemy, { alt: altitude, gnatVariant: variant });
@@ -55,14 +60,18 @@ test('normal bolts, Gnat contacts, flak, and mines apply their Survivors raw dam
     assert.equal(state.hull, 100 - rawDamage);
   }
   const flak = stage();
+  flak.tick = tick(240);
   const { x, z, altitude: alt } = flak.player;
   flak.effects.push({ x, z, alt, kind: 'flak', life: 0.5 });
   advanceEnemyHazards(flak, ground);
-  assert.equal(flak.hull, 85);
+  assert.equal(flak.hull, 77);
   const mine = stage();
+  mine.tick = tick(360);
   mine.enemyMines.push({ x, z, alt, born: mine.tick });
   advanceEnemyHazards(mine, ground);
-  assert.equal(mine.hull, 82);
+  assert.equal(mine.hull, 69);
+  fireHostile(mine, { x, z: z - 2, alt, kind: 'patrol' }, 120);
+  assert.equal(mine.shots.at(-1).damage, 20);
 });
 
 test('elite squads arrive on precise ticks even at the regular cap and carry their own shot damage', () => {
@@ -116,7 +125,7 @@ test('an unfinished squad survives the Ace handoff and the new minute continues 
   const { x, z } = state.player;
   for (let i = 0; i < enemyLimit(state); i++) state.enemies.push(makeEnemy(state, x + 280, z + 18 * i, 2));
   stepStage(state, {}, ground);
-  assert.deepEqual(activeSurvivorEncounter(state), { id: 'ace', kind: 'ace', hp: 2200, maxHp: 2200 });
+  assert.deepEqual(activeSurvivorEncounter(state), { id: 'ace', kind: 'ace', hp: ACE.hull.survivors, maxHp: ACE.hull.survivors });
   assert.ok(squad.every(enemy => state.enemies.includes(enemy) && enemy.leaveAt === undefined));
   assert.ok(state.enemies.some(enemy => enemy.kind === 'gnat' && enemy.entry));
 });

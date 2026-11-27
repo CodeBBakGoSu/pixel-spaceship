@@ -1,7 +1,8 @@
 import { HEAT_TIERS } from './data/meta.ts';
-import { GNAT, phaseAt, SWARM_CAPS, type GnatVariant } from './data/phases.ts';
+import { GNAT, phaseAt, SWARM_CAPS, type GnatVariant, type RunPhase } from './data/phases.ts';
 import { ROSTER } from './data/roster.ts';
 import { scaleTravel } from './data/speed.ts';
+import { TICKS_PER_SECOND } from './simulation-time.ts';
 import type { Enemy } from './stage-types.ts';
 
 export const ENEMY_KINDS = {
@@ -44,6 +45,14 @@ export const SURVIVOR_ENEMY_STATS = {
   aegis: { hp: 63, shot: 16, contact: 18 },
 } as const satisfies Record<EnemyKind, { hp: number; shot: number; contact: number }>;
 
+const PHASE_DAMAGE_SCALE: Record<RunPhase['id'], number> = {
+  coast: 1, skirmish: 1.25, siege: 1.5, storm: 1.7, ace: 1.7,
+};
+
+export function survivorPhaseDamage(damage: number, tick: number): number {
+  return Math.round(damage * PHASE_DAMAGE_SCALE[phaseAt(tick / TICKS_PER_SECOND).id]);
+}
+
 export function survivorEnemyHull(kind: EnemyKind, seconds: number, heat: number, variant?: GnatVariant): number {
   const baseHp = SURVIVOR_ENEMY_STATS[kind].hp;
   if (kind === 'gnat') return variant === 'armored' ? GNAT.armored.survivorHp : baseHp;
@@ -53,10 +62,11 @@ export function survivorEnemyHull(kind: EnemyKind, seconds: number, heat: number
 export const isBodyHazard = (enemy: Enemy, survivors = false): boolean =>
   survivors || enemy.kind !== 'gnat' || enemy.gnatVariant === 'sting';
 
-export function enemyContactDamage(enemy: Enemy, survivors: boolean): number {
+export function enemyContactDamage(enemy: Enemy, survivors: boolean, tick: number): number {
   const sting = enemy.gnatVariant === 'sting';
   if (!survivors) return sting ? GNAT.sting.contactDamage : 2;
-  return sting ? GNAT.sting.survivorContactDamage : SURVIVOR_ENEMY_STATS[enemy.kind].contact;
+  const damage = sting ? GNAT.sting.survivorContactDamage : SURVIVOR_ENEMY_STATS[enemy.kind].contact;
+  return survivorPhaseDamage(damage, tick);
 }
 export type RegularEnemyKind = Exclude<EnemyKind, 'gnat'>;
 export type NewEnemyKind = Exclude<RegularEnemyKind, 'patrol' | 'interceptor' | 'aegis'>;

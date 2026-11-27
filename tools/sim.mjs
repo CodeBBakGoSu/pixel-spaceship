@@ -6,14 +6,18 @@ import { createBot } from '../src/bot.ts';
 import { BOT_PROFILE_IDS } from '../src/data/bot-profiles.ts';
 import { BUFF_IDS, DRAFT_RULES, WEAPON_IDS } from '../src/data/items.ts';
 import { PHASES, phaseAt, SWARM_CAPS } from '../src/data/phases.ts';
+import { createProfile } from '../src/meta.ts';
 import { createStage, parseStageOptions, RUN_END_TICK, stepStage } from '../src/stage.ts';
 import { TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { World } from '../src/world.ts';
 import { createPhaseTelemetry, summarizePhaseTelemetry } from './phase-telemetry.mjs';
-import { createFullBuildObservation, createProgressionObservations, summarizeProgressionObservations } from './sim-observations.mjs';
+import {
+  createFullBuildObservation, createProgressionObservations, summarizeMetric, summarizeProgressionObservations,
+} from './sim-observations.mjs';
 
 const MAX_SEED = 0xffffffff;
-const USAGE = 'npm run sim -- --profile skilled|average|weak|all --seeds N [--from S] [--heat H] [--mobile]';
+const HANGAR_PRESETS = { zero: {}, mid: { hull: 3, growth: 2, reroll: 1 } };
+const USAGE = 'npm run sim -- --profile skilled|average|weak|all --seeds N [--from S] [--heat H] [--mobile] [--hangar zero|mid]';
 
 export function parseSimArgs(values) {
   const args = { profile: 'all', seeds: 3, from: 1, heat: 0, mobile: false };
@@ -28,6 +32,10 @@ export function parseSimArgs(values) {
       const value = values[++i];
       if (value !== 'all' && !BOT_PROFILE_IDS.includes(value)) throw new Error(`Invalid profile: ${value ?? '(missing)'}`);
       args.profile = value;
+    } else if (flag === '--hangar') {
+      const value = values[++i];
+      if (!Object.hasOwn(HANGAR_PRESETS, value)) throw new Error(`Invalid hangar preset: ${value ?? '(missing)'}`);
+      args.hangar = value;
     } else if (flag === '--seeds' || flag === '--from' || flag === '--heat') {
       const value = values[++i];
       const number = Number(value);
@@ -46,14 +54,22 @@ export function parseSimArgs(values) {
 function runSortie(args, profile, seed, world) {
   world.seed = seed;
   const ground = (x, z) => world.height(x, z);
-  const stage = createStage({ ...parseStageOptions('?autoplay=1&mode=survivors'), seed, mobile: args.mobile, heat: args.heat }, ground);
+  const hangarProfile = args.hangar === 'zero' ? undefined : { ...createProfile(), upgrades: args.hangarUpgrades };
+  const stage = createStage({ ...parseStageOptions('?autoplay=1&mode=survivors'), seed, mobile: args.mobile,
+    heat: args.heat, profile: hangarProfile }, ground);
+  const startingHull = stage.hull;
   const pilot = createBot(profile, seed);
   const phaseTelemetry = createPhaseTelemetry(PHASES, phaseAt, TICKS_PER_SECOND);
   const progressionObservations = createProgressionObservations(TICKS_PER_SECOND);
   const fullBuildObservation = createFullBuildObservation({ weaponSlots: DRAFT_RULES.maxSlots, buffSlots: DRAFT_RULES.maxSlots,
     maxWeaponLevel: DRAFT_RULES.maxWeaponLevel, maxBuffLevel: DRAFT_RULES.maxBuffLevel, ticksPerSecond: TICKS_PER_SECOND });
   let inputs = 0, peakLiveGnats = 0, gnatCapPressureBeats = 0;
-  let firstEvolutionSeconds = null;
+  let firstEvolutionSeconds = null, aceSpawnTick = null, aceFightStartTick = null, aceHitsTaken = 0;
+  const observeCombat = {
+    hit(_damage, _x, _z, _alt, shot) {
+      if (shot?.hostileKind === 'ace-gun' || shot?.hostileKind === 'ace-missile') aceHitsTaken++;
+    },
+  };
   const observeSwarm = (live, cap, requestedBeyondRoom) => {
     const expectedCap = args.mobile ? SWARM_CAPS.mobile : SWARM_CAPS.desktop;
     if (cap !== expectedCap || live > cap) throw new Error(`Invalid Gnat cap for ${profile}, seed ${seed}`);
@@ -64,7 +80,11 @@ function runSortie(args, profile, seed, world) {
     if (++inputs > RUN_END_TICK * 2) throw new Error(`Replay did not finish for ${profile}, seed ${seed}`);
     const previousTick = stage.tick, previousKills = stage.kills, previousLevel = stage.level;
     const previousXp = stage.xp, previousSalvage = stage.salvage, previousPhase = stage.phase;
-    stepStage(stage, pilot(stage, ground), ground, observeSwarm);
+    stepStage(stage, pilot(stage, ground), ground, observeSwarm, observeCombat);
+    if (stage.boss) {
+      aceSpawnTick ??= stage.tick;
+      if (!stage.boss.entry) aceFightStartTick ??= stage.tick;
+    }
     if (firstEvolutionSeconds === null && previousPhase === 'chest'
       && stage.chestReveal?.some(reward => reward.kind === 'evolution')) {
       firstEvolutionSeconds = stage.tick / TICKS_PER_SECOND;
@@ -77,13 +97,19 @@ function runSortie(args, profile, seed, world) {
   }
   const clear = stage.phase === 'clear' || stage.phase === 'timeout';
   const seconds = stage.tick / TICKS_PER_SECOND;
+  // The defeat animation runs after combat has ended.
+  const aceEndTick = stage.boss?.defeatedAt ?? stage.tick;
+  const reachedAce = aceSpawnTick !== null;
   return {
     profile, seed, outcome: stage.phase, clear, ticks: stage.tick, seconds,
     // Boss victories have no observed death. Count survival through the common time horizon.
     survivalSeconds: clear ? RUN_END_TICK / TICKS_PER_SECOND : seconds,
     deathPhase: stage.phase === 'lost' ? phaseAt(seconds).id : null,
-    hull: stage.hull, maxHull: stage.maxHull, hitsTaken: stage.hitsTaken, kills: stage.kills, levelUps: stage.level - 1,
-    reachedAce: stage.boss?.kind === 'ace', firstEvolutionSeconds,
+    startingHull, hull: stage.hull, maxHull: stage.maxHull, hitsTaken: stage.hitsTaken, kills: stage.kills, levelUps: stage.level - 1,
+    reachedAce, aceSpawnToEndSeconds: reachedAce ? (aceEndTick - aceSpawnTick) / TICKS_PER_SECOND : null,
+    aceFightSeconds: aceFightStartTick === null ? null : (aceEndTick - aceFightStartTick) / TICKS_PER_SECOND,
+    aceHitsLanded: stage.boss?.hits ?? null, aceHitsTaken: reachedAce ? aceHitsTaken : null,
+    firstEvolutionSeconds, evolvedByFiveMinutes: firstEvolutionSeconds !== null && firstEvolutionSeconds <= 5 * 60,
     fullBuildSeconds: fullBuildObservation.finish(),
     weapons: Object.fromEntries(WEAPON_IDS.filter(id => stage.run.weaponLevels[id]).map(id => [id, stage.run.weaponLevels[id]])),
     buffs: Object.fromEntries(BUFF_IDS.filter(id => stage.run.buffLevels[id]).map(id => [id, stage.run.buffLevels[id]])),
@@ -114,10 +140,11 @@ function breakdown(runs, field, labels) {
   return counts;
 }
 
-function summarize(profile, runs) {
+export function summarizeSimRuns(profile, runs) {
   const samples = runs.length;
   const bossClears = runs.filter(run => run.outcome === 'clear').length;
   const timeouts = runs.filter(run => run.outcome === 'timeout').length;
+  const deaths = runs.filter(run => run.outcome === 'lost').length;
   const reachedAce = runs.filter(run => run.reachedAce).length;
   const clearedRuns = runs.filter(run => run.clear);
   const billsOffered = runs.reduce((sum, run) => sum + run.billsOffered, 0);
@@ -137,32 +164,42 @@ function summarize(profile, runs) {
   }
   return {
     profile, samples, clearRate: (bossClears + timeouts) / samples, bossClearRate: bossClears / samples,
-    timeoutRate: timeouts / samples, deathRate: (samples - bossClears - timeouts) / samples,
+    timeoutRate: timeouts / samples, deathRate: deaths / samples,
+    outcomes: { clears: bossClears + timeouts, aceWins: bossClears, deaths, timeouts },
     reachedAce, medianClearLevelUps: clearedRuns.length ? distribution(clearedRuns, 'levelUps').median : null,
     survival: distribution(runs, 'survivalSeconds'), duration: distribution(runs, 'seconds'),
     deathPhases: breakdown(runs, 'deathPhase', PHASES.map(phase => phase.id)),
     endHull: breakdown(runs, 'hull', []), medianEndHull: distribution(runs, 'hull').median,
+    medianEndMaxHull: distribution(runs, 'maxHull').median, medianHitsTaken: distribution(runs, 'hitsTaken').median,
     medianKills: distribution(runs, 'kills').median, medianLevelUps: distribution(runs, 'levelUps').median,
     peakLiveGnats: runs.reduce((peak, run) => Math.max(peak, run.peakLiveGnats), 0),
     gnatCapPressureBeats: runs.reduce((count, run) => count + run.gnatCapPressureBeats, 0),
     phaseMetrics: summarizePhaseTelemetry(runs, PHASES),
+    aceSpawnToEndSeconds: summarizeMetric(runs, 'aceSpawnToEndSeconds'),
+    aceFightSeconds: summarizeMetric(runs, 'aceFightSeconds'),
+    aceHitsLanded: summarizeMetric(runs, 'aceHitsLanded'),
+    aceHitsTaken: summarizeMetric(runs, 'aceHitsTaken'),
     ...summarizeProgressionObservations(runs),
+    evolvedByFiveMinutes: runs.filter(run => run.evolvedByFiveMinutes).length,
     weapons, evolutions, medianChests: distribution(runs, 'chests').median,
     billsPaidPct: billsOffered ? 100 * billsPaid / billsOffered : null,
   };
 }
 
 export function runBatch(args) {
+  const hangar = args.hangar ?? 'zero';
+  if (!Object.hasOwn(HANGAR_PRESETS, hangar)) throw new Error(`Invalid hangar preset: ${hangar}`);
+  const options = { ...args, hangar, hangarUpgrades: { ...HANGAR_PRESETS[hangar] } };
   const world = new World();
   const profiles = args.profile === 'all' ? BOT_PROFILE_IDS : [args.profile];
   const runs = [];
   const summary = [];
   for (const profile of profiles) {
-    const profileRuns = Array.from({ length: args.seeds }, (_, index) => runSortie(args, profile, args.from + index, world));
-    summary.push(summarize(profile, profileRuns));
+    const profileRuns = Array.from({ length: args.seeds }, (_, index) => runSortie(options, profile, args.from + index, world));
+    summary.push(summarizeSimRuns(profile, profileRuns));
     for (const run of profileRuns) runs.push(run);
   }
-  return { ...args, swarmCap: args.mobile ? SWARM_CAPS.mobile : SWARM_CAPS.desktop,
+  return { ...options, swarmCap: args.mobile ? SWARM_CAPS.mobile : SWARM_CAPS.desktop,
     survivalHorizon: RUN_END_TICK / TICKS_PER_SECOND, profiles: summary, runs };
 }
 
@@ -173,7 +210,7 @@ function csvCell(value) {
 
 export function serializeSummaryCsv(report) {
   const rows = report.profiles.map(({ survival, duration, ...row }) => ({
-    ...row, swarmCap: report.swarmCap, heat: report.heat,
+    ...row, swarmCap: report.swarmCap, heat: report.heat, hangar: report.hangar, hangarUpgrades: report.hangarUpgrades,
     medianSurvival: survival.median, p10Survival: survival.p10, p90Survival: survival.p90,
     medianDuration: duration.median, p10Duration: duration.p10, p90Duration: duration.p90,
   }));
@@ -194,9 +231,12 @@ function main(values) {
     profile: row.profile, seeds: row.samples, clear: percent(row.clearRate), boss: percent(row.bossClearRate),
     timeout: percent(row.timeoutRate), loss: percent(row.deathRate), 'reached Ace': row.reachedAce, 'survival p10/50/90 s':
       [row.survival.p10, row.survival.median, row.survival.p90].map(value => value.toFixed(1)).join('/'),
-    'run median s': row.duration.median.toFixed(1), 'end HP median': row.medianEndHull,
+    'run median s': row.duration.median.toFixed(1), 'end/max HP median': `${row.medianEndHull}/${row.medianEndMaxHull}`,
+    'hits taken median': row.medianHitsTaken, 'Ace fight s (med,n)': observed(row.aceFightSeconds),
+    'Ace hits landed/taken (med)': `${row.aceHitsLanded.median ?? '–'}/${row.aceHitsTaken.median ?? '–'}`,
     'kills median': row.medianKills, 'terminal level-ups median': row.medianLevelUps, 'Bills %': row.billsPaidPct ?? '–',
     'clear level-ups median': row.medianClearLevelUps ?? '–', 'first evolution s (med,n)': observed(row.firstEvolutionSeconds),
+    'evolved by 5:00': row.evolvedByFiveMinutes,
     'first XP s (med,n)': observed(row.firstXpGainSeconds), 'first draft s (med,n)': observed(row.firstDraftSeconds),
     'first level-up s (med,n)': observed(row.firstLevelUpSeconds),
     'levels 2/3/4 s (med,n)': [2, 3, 4].map(level => observed(row.levelUpTimes[level])).join(' / '),
@@ -218,7 +258,8 @@ function main(values) {
   })));
   const output = fileURLToPath(new URL('../sim-out', import.meta.url));
   mkdirSync(output, { recursive: true });
-  const name = `${args.profile}-${args.seeds}-from-${args.from}-heat-${args.heat}-${args.mobile ? 'mobile' : 'desktop'}`;
+  const suffix = report.hangar === 'zero' ? '' : `-hangar-${report.hangar}`;
+  const name = `${args.profile}-${args.seeds}-from-${args.from}-heat-${args.heat}-${args.mobile ? 'mobile' : 'desktop'}${suffix}`;
   writeFileSync(resolve(output, `${name}.json`), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(resolve(output, `${name}.csv`), serializeSummaryCsv(report));
   console.log(`Reports: sim-out/${name}.{json,csv}`);

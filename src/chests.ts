@@ -1,12 +1,14 @@
-import { CHEST_PICKUP_RADIUS } from './data/chest-tuning.ts';
+import { CHEST_PICKUP_RADIUS, FIRST_EVOLUTION_CLAIM_SECONDS } from './data/chest-tuning.ts';
 import { CHESTS, type ChestId } from './data/items.ts';
 import { buffTuning } from './loadout.ts';
+import { availableEvolutions } from './progression.ts';
+import { TICKS_PER_SECOND } from './simulation-time.ts';
 import { inBand } from './stage-combat.ts';
 import { random } from './stage-random.ts';
 import type { Enemy, Ground, Position, StageState } from './stage-types.ts';
 
 export type ChestDrop = Position & { id: ChestId };
-export type ChestState = { drops: ChestDrop[]; offer: ChestId | null; opened: number; dropped: ChestId[] };
+export type ChestState = { drops: ChestDrop[]; offer: ChestId | null; opened: number; dropped: ChestId[]; firstEvolutionPending?: true };
 
 export function createChestState(legacy = false): ChestState {
   // Keep the carrier cursor in serialized Legacy replays.
@@ -14,6 +16,12 @@ export function createChestState(legacy = false): ChestState {
 }
 
 export const chestDefinition = (id: ChestId): typeof CHESTS[number] => CHESTS.find(chest => chest.id === id)!;
+
+export function chestEvolutions(state: StageState, offer = state.chests.offer) {
+  if (!state.run || !CHESTS.some(chest => chest.id === offer && chest.kind === 'evolution')) return [];
+  if (offer === 'first-evolution' && state.tick < FIRST_EVOLUTION_CLAIM_SECONDS * TICKS_PER_SECOND) return [];
+  return availableEvolutions(state.run);
+}
 
 export function dropCarrierChest(state: StageState, enemy: Enemy, ground: Ground): ChestDrop | null {
   const id = enemy.carrier;
@@ -35,6 +43,13 @@ export function collectChest(state: StageState): boolean {
   if (index === -1) return false;
   chests.offer = chests.drops[index].id;
   chests.drops.splice(index, 1);
+  return true;
+}
+
+export function offerDeferredEvolution(state: StageState): boolean {
+  const { chests } = state;
+  if (!chests.firstEvolutionPending || chests.offer !== null || state.hull <= 0 || !chestEvolutions(state, 'first-evolution').length) return false;
+  chests.offer = 'first-evolution';
   return true;
 }
 

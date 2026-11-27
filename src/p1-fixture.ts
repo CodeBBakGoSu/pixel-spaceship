@@ -1,3 +1,5 @@
+import { FIRST_EVOLUTION_CLAIM_SECONDS } from './data/chest-tuning.ts';
+import { TICKS_PER_SECOND } from './simulation-time.ts';
 import { BANDS } from './stage-combat.ts';
 import { makeEnemy } from './stage-enemies.ts';
 import type { StageState } from './stage-types.ts';
@@ -10,6 +12,7 @@ export function primeP1Fixture(state: StageState, query: URLSearchParams): void 
     state.phase = 'chest';
     state.chests.offer = cache === 'evolution' || cache === 'fallback' ? 'first-evolution' : 'coast-supply';
     if (cache === 'evolution') {
+      state.tick = FIRST_EVOLUTION_CLAIM_SECONDS * TICKS_PER_SECOND;
       run.weaponLevels.seeker = 7;
       run.buffLevels['fire-control'] = 1;
     }

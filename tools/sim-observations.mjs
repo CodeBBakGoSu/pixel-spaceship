@@ -10,7 +10,7 @@ function summarizeMetricValues(values) {
   return { median: median(values), observedRuns: values.length };
 }
 
-function summarizeMetric(runs, key) {
+export function summarizeMetric(runs, key) {
   return summarizeMetricValues(runs.map(run => run[key]));
 }
 

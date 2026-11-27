@@ -37,6 +37,8 @@ test('seed 4 full-step Crosswing paths intersect and recover only after both exi
   const world = new World();
   const ground = (x, z) => world.height(x, z);
   const state = createStage(parseStageOptions('?autoplay=1&mode=survivors&seed=4'), ground);
+  // Keep the pilot airborne through the scripted introduction and both crossings.
+  state.hull = state.maxHull = 1000;
   let actualSpawnTick, tellTick, recoveryTick, ids, crossingPoint, weaponsDisabled = false;
   const traces = new Map();
   const finishes = new Map();

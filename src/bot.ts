@@ -58,21 +58,24 @@ function projectedThreat(state: StageState, quality: number) {
 }
 
 function perceive(state: StageState, profile: BotProfile, band: FlightBand): StageState {
-  if (state.run) return state;
-  const withinThreatRange = projectedThreat(state, profile.dodgeQuality);
-  const onBand = (contact: Position & { skim?: true }) => (contact.skim ? SKIM_BAND : fixedBand(contact.alt)) === band;
   const p = state.player;
   const pickupRange = BOT_POLICY.salvageSightMinimum +
     (BOT_POLICY.salvageSightRange - BOT_POLICY.salvageSightMinimum) * profile.pickupGreed;
+  const seesPickup = (pickup: Position) => Math.hypot(pickup.x - p.x, pickup.z - p.z) <= pickupRange;
+  if (state.run) {
+    return profile.pickupGreed === 1 ? state : { ...state, pickups: state.pickups.filter(seesPickup) };
+  }
+  const withinThreatRange = projectedThreat(state, profile.dodgeQuality);
+  const onBand = (contact: Position & { skim?: true }) => (contact.skim ? SKIM_BAND : fixedBand(contact.alt)) === band;
   return {
     ...state,
     enemies: state.boss ? state.enemies : state.enemies.filter(onBand),
     shots: state.shots.filter(shot => shot.kind === 'hostile' && withinThreatRange(shot, HOSTILE_HIT_RADIUS)),
     enemyMines: state.enemyMines.filter(mine => withinThreatRange(mine, MINE_RADIUS)),
     effects: state.effects.filter(effect => effect.kind === 'flak' && withinThreatRange(effect, FLAK_RADIUS)),
-    pickups: state.pickups.filter(pickup => onBand(pickup) && Math.hypot(pickup.x - p.x, pickup.z - p.z) <= pickupRange),
+    pickups: state.pickups.filter(pickup => onBand(pickup) && seesPickup(pickup)),
     chests: { ...state.chests, drops: state.chests.drops.filter(drop =>
-      (profile.altitudeUse > 0.8 || onBand(drop)) && Math.hypot(drop.x - p.x, drop.z - p.z) <= pickupRange) },
+      (profile.altitudeUse > 0.8 || onBand(drop)) && seesPickup(drop)) },
   };
 }
 
@@ -150,9 +153,12 @@ export function createBot(profileId: BotProfileId, seed: number): (state: StageS
       return { chestPick: weapon };
     }
     if (state.phase === 'draft') {
-      const cards = state.run?.cards;
-      if (!cards?.length) return autopilotInput(state, 'full', ground);
+      const run = state.run;
+      if (!run?.cards.length) return autopilotInput(state, 'full', ground);
+      const { cards } = run;
       const randomPick = random(rng) >= profile.draftPickQuality;
+      if (!randomPick && run.rerolls > 0 && state.hull < state.maxHull * BOT_POLICY.rerollHullFraction
+        && !cards.some(({ id }) => id === 'repair' || id === 'hull-plating' || id === 'stat-hp')) return { reroll: true };
       const card = randomPick ? cards[Math.floor(random(rng) * cards.length)] :
         cards.reduce((best, candidate) => cardValue(candidate, state) > cardValue(best, state) ? candidate : best);
       return { pick: card.id };

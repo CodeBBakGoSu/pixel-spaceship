@@ -18,7 +18,7 @@ test('the phase sortie starts with one weapon, 3+3 slots and a fixed mobile cap'
   assert.deepEqual(state.run.weaponLevels, { twin: 1 });
   assert.deepEqual([state.run.weaponSlots, state.run.buffSlots], [3, 3]);
   assert.equal(requiredXp(1, true), 16);
-  assert.equal(requiredXp(27, true), 170);
+  assert.equal(requiredXp(27, true), 196);
   state.phase = 'lost';
   stepStage(state, { start: true }, ground);
   assert.equal(state.swarmCap, SWARM_CAPS.mobile);
@@ -81,22 +81,22 @@ test('survivor state hashes repeat with the same seed and input stream', () => {
 });
 
 const SURVIVOR_REPLAY_OUTCOMES = {
-  1: 'clear',
+  1: 'lost',
   11: 'clear',
-  27: 'clear',
-  42: 'clear',
-  128: 'clear',
-  2026: 'clear',
+  27: 'lost',
+  42: 'lost',
+  128: 'lost',
+  2026: 'lost',
 };
 
 for (const [seed, outcome] of Object.entries(SURVIVOR_REPLAY_OUTCOMES)) {
-  test(`Survivors replay seed ${seed} reaches its pinned Ace outcome`, () => {
+  test(`Survivors replay seed ${seed} reaches its pinned outcome`, () => {
     const state = start(`seed=${seed}`);
     for (let inputs = 0; inputs < 37_000 && ['playing', 'draft', 'chest'].includes(state.phase); inputs++) {
       stepStage(state, autopilotInput(state, 'full', ground), ground);
     }
     assert.equal(state.phase, outcome);
-    assert.equal(state.boss.crashed, outcome === 'clear');
+    assert.equal(!!state.boss?.crashed, outcome === 'clear');
     if (outcome === 'clear') assert.equal(state.boss.phase, 3);
   });
 }

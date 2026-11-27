@@ -60,7 +60,7 @@ test('the miniboss consumer starts only from the shared producer cue', () => {
     maxDurationTicks: 75 * TICKS_PER_SECOND, threatSource: 'midboss:escort-commander',
   });
   const leader = state.enemies.find(enemy => enemy.id === state.sortieBoss.actorId);
-  assert.deepEqual([leader.hp, leader.maxHp, leader.survivorShotDamage], [1100, 1100, 22]);
+  assert.deepEqual([leader.hp, leader.maxHp, leader.survivorShotDamage], [1100, 1100, 40]);
   assert.deepEqual(activeSurvivorEncounter(state), { id: 'escort-commander', kind: 'miniboss', hp: 1100, maxHp: 1100 });
 });
 
@@ -135,7 +135,7 @@ test('the armored transport crosses into a real four-second, in-range firing lin
   const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
   assert.equal(boss.cue.id, SORTIE_MINIBOSS_CUES[0].id);
   assert.equal(state.enemies.filter(enemy => enemy.carrier === 'first-evolution').length, 1);
-  assert.deepEqual([actor.hp, actor.maxHp, actor.survivorShotDamage], [450, 450, 18]);
+  assert.deepEqual([actor.hp, actor.maxHp, actor.survivorShotDamage], [450, 450, 31]);
   assert.deepEqual(activeSurvivorEncounter(state), { id: 'armored-transport', kind: 'miniboss', hp: 450, maxHp: 450 });
 
   const initialX = actor.x;
@@ -250,7 +250,7 @@ test('seed-1 autoplay transport rejoin sustains a real twin firing arc without a
 });
 
 test('both miniboss volleys use the leader and surviving, weaker escorts', () => {
-  for (const [index, leaderDamage, escortHp, escortDamage] of [[0, 18, 60, 14], [1, 22, 140, 17]]) {
+  for (const [index, leaderDamage, escortHp, escortDamage] of [[0, 31, 60, 20], [1, 40, 140, 25]]) {
     const hooks = { ...SORTIE_BOSS_HOOKS, trySpendThreat: () => true };
     const state = startEncounter(index, hooks);
     const boss = state.sortieBoss;
@@ -389,7 +389,7 @@ test('transport volleys retry after a denied spend and keep their cadence after 
   state.tick++;
   advanceSortieMiniboss(state, ground, hooks, events);
   assert.deepEqual(volleys, [fireAt, fireAt, fireAt]);
-  assert.equal(boss.nextThreatAt, fireAt + 5 * TICKS_PER_SECOND);
+  assert.equal(boss.nextThreatAt, fireAt + 3 * TICKS_PER_SECOND);
   assert.equal(requests, 2);
 });
 

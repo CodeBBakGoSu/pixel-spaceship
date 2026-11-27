@@ -7,9 +7,9 @@ import { HOSTILE_BOLT_LIFE } from '../src/data/hostile-fire.ts';
 const stage = mode => createStage(parseStageOptions(`?mode=${mode}&t=0`), () => 35);
 
 test('threat budget grows through minute seven and caps afterward', () => {
-  assert.equal(threatBudgetAt(0), 4);
-  assert.equal(threatBudgetAt(60 * 60), 4 * 1.15);
-  assert.equal(threatBudgetAt(7 * 60 * 60), 4 * 1.15 ** 7);
+  assert.equal(threatBudgetAt(0), 7);
+  assert.equal(threatBudgetAt(60 * 60), 7 * 1.18);
+  assert.equal(threatBudgetAt(7 * 60 * 60), 7 * 1.18 ** 7);
   assert.equal(threatBudgetAt(8 * 60 * 60), threatBudgetAt(7 * 60 * 60));
 });
 
@@ -17,8 +17,9 @@ test('denied volleys do not become debt and accepted directions leave an escape 
   const state = stage('survivors');
   assert.equal(trySpendThreat(state, { tick: 60, source: 'regular:1', points: 2, bearing: 0 }), true);
   assert.equal(trySpendThreat(state, { tick: 90, source: 'escort:2', points: 2, bearing: 0 }), true);
-  assert.equal(trySpendThreat(state, { tick: 120, source: 'ace', points: 1, bearing: 0 }), false);
-  assert.equal(state.threatBudget.spends.length, 2);
+  assert.equal(trySpendThreat(state, { tick: 120, source: 'regular:3', points: 2, bearing: 0 }), true);
+  assert.equal(trySpendThreat(state, { tick: 150, source: 'ace', points: 2, bearing: 0 }), false);
+  assert.equal(state.threatBudget.spends.length, 3);
 
   state.threatBudget.spends = [];
   const late = 8 * 60 * 60;

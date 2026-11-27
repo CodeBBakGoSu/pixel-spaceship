@@ -6,7 +6,7 @@ import { HOSTILE_GRAZE_RADIUS, HOSTILE_IFRAME_TICKS, hostileShape } from '../src
 import { scaleTravel } from '../src/data/speed.ts';
 import { ENEMY_KINDS } from '../src/enemy-kinds.ts';
 import { createStage, parseStageOptions, RUN_END_TICK, stepStage } from '../src/stage.ts';
-import { advanceShots, fireHostile, HIT_WINDOW, HOSTILE_HIT_RADIUS, TICKS_PER_SECOND } from '../src/stage-combat.ts';
+import { advanceShots, fireHostile, HIT_WINDOW, HOSTILE_HIT_RADIUS, STEP, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { World } from '../src/world.ts';
 
 const sea = () => 0;
@@ -15,6 +15,29 @@ const nearRadius = (HOSTILE_HIT_RADIUS + HOSTILE_GRAZE_RADIUS) / 2;
 const bolt = (stage, x, z, alt = stage.player.altitude) => ({
   kind: 'hostile', x: stage.player.x + x, z: stage.player.z + z, alt,
   vx: 0, vz: 120, life: 1, damage: 12, volley: 0, nearMiss: false, lockId: null,
+});
+
+test('Survivors bolts intercept a steady crossing course in 3D and miss a climb after launch', () => {
+  function crossing(kind, altitude, boltSpeed, survivorShotDamage, dodge) {
+    const stage = sortie(), p = stage.player;
+    stage.speed = 88;
+    Object.assign(p, { x: 0, z: 0, altitude: 125, vx: 72, vz: 50.6, yaw: Math.atan2(72, 50.6) });
+    fireHostile(stage, { x: -38, z: -86, alt: altitude, kind, survivorShotDamage }, boltSpeed);
+    for (let tick = 0; tick < 240 && stage.shots.length; tick++) {
+      if (tick > 0) {
+        p.x += p.vx * STEP;
+        p.z += p.vz * STEP;
+        if (dodge && tick >= 10) p.altitude += 39 * STEP;
+      }
+      advanceShots(stage, sea);
+    }
+    return [stage.hitsTaken, stage.hull];
+  }
+  assert.deepEqual(crossing('patrol', 125, 150, undefined, false), [1, 88]);
+  assert.deepEqual(crossing('interceptor', 98, 180, 22, false), [1, 78]);
+  assert.deepEqual(crossing('bomber', 151, 180, 27, false), [1, 73]);
+  assert.deepEqual(crossing('patrol', 125, 150, undefined, true), [0, 100]);
+  assert.deepEqual(crossing('bomber', 151, 180, 27, true), [0, 100]);
 });
 
 test('graze fires once on the outgoing same-band near miss without editing the shot or scoring', () => {
@@ -53,6 +76,7 @@ test('a true 3D hit reports actual damage and direction, then opens 60 determini
   const stage = sortie();
   const { x, z, altitude } = stage.player;
   fireHostile(stage, { kind: 'patrol', x, z: z - 6, alt: altitude + HOSTILE_HIT_RADIUS / 2 }, 120);
+  const [fired] = stage.shots;
   const hits = [], impacts = [];
   const events = {
     hit: (...args) => hits.push(args),
@@ -63,6 +87,7 @@ test('a true 3D hit reports actual damage and direction, then opens 60 determini
   assert.equal(stage.hull, stage.maxHull - 12);
   assert.equal(hits[0][0], 12);
   assert.ok(hits[0][2] < stage.player.z);
+  assert.equal(hits[0][4], fired);
   assert.equal(impacts.length, 1);
   const second = bolt(stage, 0, -6);
   stage.shots.push(second);
@@ -78,10 +103,12 @@ test('a true 3D hit reports actual damage and direction, then opens 60 determini
   stepStage(stage, {}, sea);
   assert.equal(stage.invulnerability, 0);
   stage.hull = 2;
-  stage.shots.push(bolt(stage, 0, -6));
+  const aceBolt = { ...bolt(stage, 0, -6), hostileKind: 'ace-gun' };
+  stage.shots.push(aceBolt);
   advanceShots(stage, sea, events);
   assert.equal(stage.hull, 0);
   assert.equal(hits[1][0], 2);
+  assert.equal(hits[1][4], aceBolt);
 });
 
 test('muzzle reports the emitter shape and original shot without adding presentation data to saves', () => {

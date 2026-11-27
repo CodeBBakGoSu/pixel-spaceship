@@ -8,7 +8,7 @@ import { BANDS } from './bands.ts';
 import { BILLS, DRAFT_RULES, STAT_UPGRADES } from './data/items.ts';
 import { HANGAR, HEAT_TIERS } from './data/meta.ts';
 import { ENEMY_KINDS, SURVIVOR_ENEMY_STATS, survivorEnemyHull } from './enemy-kinds.ts';
-import { openRunDraft, runStats } from './progression.ts';
+import { openRunDraft, restoreRunDraft, runStats } from './progression.ts';
 import { rngStream } from './stage-random.ts';
 import type { Ground, StageState } from './stage-types.ts';
 import { restoreWorldState } from './stage.ts';
@@ -70,11 +70,6 @@ function migrateCombatBalance(state: StageState): void {
       shot.damage = shot.hostileKind ? ACE.survivors.shotDamage : SURVIVOR_ENEMY_STATS.patrol.shot;
     }
   }
-  if (state.boss?.kind === 'ace') {
-    const after = aceHull(state);
-    state.boss.hp = rescaleHull(state.boss.hp, state.boss.maxHp, after);
-    state.boss.maxHp = after;
-  }
 }
 
 export function encodeCheckpoint(state: StageState): string | null {
@@ -101,6 +96,7 @@ export function decodeCheckpoint(raw: string | null, ground?: Ground): StageStat
       if (version === VERSION) return null;
       migrateCombatBalance(state);
     }
+    if (state.phase === 'draft' && Array.isArray(state.run.cards)) state.draft = restoreRunDraft(state.run).map(card => card.id);
     if (state.player.pitch === undefined) state.player.pitch = 0;
     else if (!Number.isFinite(state.player.pitch)) return null;
     state.profile.metrics = normalizeMetrics(state.profile.metrics);
@@ -128,6 +124,13 @@ export function decodeCheckpoint(raw: string | null, ground?: Ground): StageStat
       if (state.phaseNotice) state.phaseNotice.phase = 'ace';
     } else if (oldWorld && state.boss?.entry) {
       state.boss = deployAce(state, terrain, state.boss);
+    }
+    if (state.boss?.kind === 'ace') {
+      const maxHp = aceHull(state);
+      if (state.boss.maxHp !== maxHp) {
+        state.boss.hp = rescaleHull(state.boss.hp, state.boss.maxHp, maxHp);
+        state.boss.maxHp = maxHp;
+      }
     }
     if (state.run) {
       state.threatBudget ??= createThreatBudget();

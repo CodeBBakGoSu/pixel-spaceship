@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeCheckpoint, encodeCheckpoint } from '../src/checkpoint.ts';
 import { SKIM_BAND } from '../src/bands.ts';
+import { ACE } from '../src/data/ace.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { makeEnemy } from '../src/stage-enemies.ts';
+import { runStats } from '../src/progression.ts';
 import { advanceSupportWeapons } from '../src/support-weapons.ts';
-import { trySpendThreat } from '../src/threat-budget.ts';
+import { threatBudgetAt, trySpendThreat } from '../src/threat-budget.ts';
 
 const ground = () => 35;
 const stateAt = (tick, mode = 'survivors', input = {}) => {
@@ -36,6 +38,31 @@ test('restoring a phase boundary preserves the deterministic state and the next 
     stepStage(restored, input, ground);
   }
   assert.equal(JSON.stringify(restored), JSON.stringify(original));
+});
+
+test('a checkpoint keeps previously earned Max HP and refreshes obsolete HP draft offers', () => {
+  for (const stacks of [1, 6]) {
+    const stage = stateAt(240 * 60);
+    stage.hull = 90;
+    stage.maxHull = 100 + 15 * stacks;
+    stage.run.statLevels['stat-hp'] = stacks;
+    stage.phase = 'draft';
+    stage.draft = ['stat-hp', 'twin', 'stat-atk'];
+    stage.run.cards = [
+      { id: 'stat-hp', category: 'stat', currentLevel: stacks, nextLevel: stacks + 1, maxLevel: 0, variant: 'normal', pairHint: false },
+      { id: 'twin', category: 'weapon-upgrade', currentLevel: 1, nextLevel: 2, maxLevel: 7, variant: 'normal', pairHint: false },
+      { id: 'stat-atk', category: 'stat', currentLevel: 0, nextLevel: 1, maxLevel: 15, variant: 'normal', pairHint: false },
+    ];
+
+    const restored = decodeCheckpoint(encodeCheckpoint(stage), ground);
+    assert.deepEqual([restored.hull, restored.maxHull], [90, stage.maxHull]);
+    assert.equal(runStats(restored.run).maxHullBonus, 15 * stacks);
+    assert.equal(new Set(restored.draft).size, 3);
+    assert.deepEqual(restored.draft, restored.run.cards.map(card => card.id));
+    assert.ok(restored.draft.includes('twin') && restored.draft.includes('stat-atk'));
+    const hp = restored.run.cards.find(card => card.id === 'stat-hp');
+    assert.equal(hp?.maxLevel, stacks === 1 ? 2 : undefined);
+  }
 });
 
 test('a checkpoint saved before flight-path pitch resumes level', () => {
@@ -135,13 +162,15 @@ test('a v2 Survivors checkpoint keeps its build and health fraction in the 100-H
   assert.deepEqual(restored.draft, restored.run.cards.map(card => card.id));
 });
 
-test('a v2 8:00 checkpoint migrates the Ace hull ratio', () => {
-  const envelope = JSON.parse(encodeCheckpoint(stateAt(480 * 60)));
-  envelope.version = 2;
-  delete envelope.state.run.statLevels;
-  Object.assign(envelope.state.boss, { hp: 2100, maxHp: 4200 });
-  const restored = decodeCheckpoint(JSON.stringify(envelope), ground);
-  assert.deepEqual([restored.boss.hp, restored.boss.maxHp], [1100, 2200]);
+test('8:00 checkpoints from older balance passes keep the Ace hull ratio', () => {
+  for (const [version, oldMax] of [[2, 4200], [3, 2200]]) {
+    const envelope = JSON.parse(encodeCheckpoint(stateAt(480 * 60)));
+    envelope.version = version;
+    if (version === 2) delete envelope.state.run.statLevels;
+    Object.assign(envelope.state.boss, { hp: oldMax / 2, maxHp: oldMax });
+    const restored = decodeCheckpoint(JSON.stringify(envelope), ground);
+    assert.deepEqual([restored.boss.hp, restored.boss.maxHp], [Math.round(ACE.hull.survivors / 2), ACE.hull.survivors]);
+  }
 });
 
 test('an old world checkpoint refreshes POI coordinates even in the same logical cell', () => {
@@ -240,10 +269,9 @@ test('a legacy checkpoint migrates combat runtime without replaying elapsed intr
   const spend = offset => trySpendThreat(restored, {
     tick: restored.tick + offset, source: `resumed:${offset}`, points: 2, bearing: 0,
   });
-  assert.equal(spend(60), true);
-  assert.equal(spend(120), true);
-  assert.equal(spend(180), true);
-  assert.equal(spend(240), false);
+  const capacity = Math.floor(threatBudgetAt(restored.tick) / 2);
+  for (let i = 1; i <= capacity; i++) assert.equal(spend(i * 60), true);
+  assert.equal(spend((capacity + 1) * 60), false);
 
   const nextId = restored.nextId;
   stepStage(restored, {}, ground);

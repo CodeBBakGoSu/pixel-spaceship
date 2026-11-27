@@ -14,7 +14,7 @@ export type CombatEvents = {
   muzzle?(shot: Shot, shape: HostileShape, x: number, z: number, alt: number): void;
   impact?(shot: Shot, x: number, z: number, alt: number): void;
   graze?(shot: Shot, x: number, z: number, alt: number): void;
-  hit?(damage: number, fromX: number, fromZ: number, fromAlt: number): void;
+  hit?(damage: number, fromX: number, fromZ: number, fromAlt: number, shot?: Shot): void;
   roll?(side: -1 | 1, barrel: boolean): void;
   parry?(shot: Shot, x: number, z: number, alt: number): void;
   tell?(kind: CombatTell, x: number, z: number, alt: number): void;

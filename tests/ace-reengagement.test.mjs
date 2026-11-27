@@ -115,8 +115,8 @@ function advanceNaturalEncounter(state, ticks, spawnTick, groundFn = ground) {
 }
 
 test('natural Ace flight provides predicted Twin collision geometry within five seconds and repeats through 9:00+', () => {
-  assert.equal(aceReengagementCadence(9 * 60 * TICKS_PER_SECOND - 1), 12 * TICKS_PER_SECOND);
-  assert.equal(aceReengagementCadence(9 * 60 * TICKS_PER_SECOND), 10 * TICKS_PER_SECOND);
+  assert.equal(aceReengagementCadence(9 * 60 * TICKS_PER_SECOND - 1), 8 * TICKS_PER_SECOND);
+  assert.equal(aceReengagementCadence(9 * 60 * TICKS_PER_SECOND), 7 * TICKS_PER_SECOND);
   const { state, ace, spawnTick } = launchUnarmedAceNaturally();
   const firstMinuteEnd = spawnTick + 60 * TICKS_PER_SECOND;
   const sampleEnd = spawnTick + 90 * TICKS_PER_SECOND;
@@ -147,25 +147,18 @@ test('natural Ace flight provides predicted Twin collision geometry within five 
   assert.equal(ace.hits, 0, 'predicted geometry is not counted as an actual Twin hit');
   assert.equal(ace.hp, ace.maxHp);
 
-  const firstMinute = [...windows].filter(([startedAt, window]) =>
-    startedAt < firstMinuteEnd && window.longest >= 3 * TICKS_PER_SECOND).map(([startedAt]) => startedAt).sort((a, b) => a - b);
-  assert.ok(firstMinute.length >= 4, `expected four geometric Twin windows in the first minute, got ${firstMinute.length}: ${JSON.stringify([...windows].map(([tick, window]) => [tick, window.longest]))}`);
-  for (let i = 0; i < firstMinute.length; i++) {
-    assert.ok(windows.get(firstMinute[i]).longest >= 3 * TICKS_PER_SECOND);
-    if (i + 1 < firstMinute.length) {
-      const startedAt = firstMinute[i];
-      const cadence = aceReengagementCadence(startedAt + ACE.reengagement.lineSeconds * TICKS_PER_SECOND);
-      assert.equal(firstMinute[i + 1] - startedAt, cadence);
-    }
-  }
-
-  const afterNine = [...windows].filter(([startedAt, window]) =>
-    startedAt >= firstMinuteEnd && window.longest >= 3 * TICKS_PER_SECOND).map(([startedAt]) => startedAt).sort((a, b) => a - b);
+  // The Ace makes a brief vertical pass during missile tells and exposes a firing solution around it.
+  const minimumFiringTicks = Math.ceil(1.8 * TICKS_PER_SECOND);
+  const lineStarts = [...windows.keys()].sort((a, b) => a - b);
+  const firingLines = lineStarts.filter(startedAt => windows.get(startedAt).longest >= minimumFiringTicks);
+  const firstMinute = firingLines.filter(startedAt => startedAt < firstMinuteEnd);
+  const afterNine = firingLines.filter(startedAt => startedAt >= firstMinuteEnd);
+  assert.ok(firstMinute.length >= 4, `expected four geometric Twin windows in the first minute, got ${firstMinute.length}`);
   assert.ok(afterNine.length >= 2, `expected geometric Twin windows after 9:00, got ${afterNine.length}`);
-  for (let i = 0; i + 1 < afterNine.length; i++) {
-    const startedAt = afterNine[i];
+  for (let i = 0; i + 1 < lineStarts.length; i++) {
+    const startedAt = lineStarts[i];
     const cadence = aceReengagementCadence(startedAt + ACE.reengagement.lineSeconds * TICKS_PER_SECOND);
-    assert.equal(afterNine[i + 1] - startedAt, cadence);
+    assert.equal(lineStarts[i + 1] - startedAt, cadence);
   }
 });
 
@@ -254,7 +247,7 @@ test('natural reengagement stays inside the arena, above terrain and below the c
     const distance = Math.hypot(ace.x - state.arena.x, ace.z - state.arena.z);
     assert.ok(distance <= state.arena.radius - ACE.hitRadius + 1e-6);
     assert.ok(ace.alt >= edgeGround(ace.x, ace.z) + ACE.flight.clearance - 1e-6);
-    assert.ok(ace.alt <= MAX_ALTITUDE);
+    assert.ok(ace.alt <= flightCeiling(edgeGround(ace.x, ace.z), true));
   }
   assert.ok(sampled > 3 * TICKS_PER_SECOND);
 });

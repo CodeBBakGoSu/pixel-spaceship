@@ -1,8 +1,11 @@
 import { scaleTravel } from './speed.ts';
 
 export const ACE = {
-  hull: { legacy: 42, survivors: 2200, heatArmorScale: 1.2 },
-  survivors: { shotDamage: 24, projectileSpeedScale: 1.2, fireIntervalScale: 0.75 },
+  hull: { legacy: 42, survivors: 28000, heatArmorScale: 1.2 },
+  survivors: { shotDamage: 62, projectileSpeedScale: 1.2, fireIntervalScale: 0.50,
+    gunSpread: [[0, 0], [-0.09, 0], [0.09, 0], [0, -0.09], [0, 0.09]],
+    missileTurnRate: 0.36, missilePitchTurnRate: 0.55,
+    missileAltitudeOffset: 84, missileClimbSpeed: 110 },
   phaseHealth: { cover: 0.66, desperate: 0.33 },
   entry: { ticks: 120, bend: 0.23 },
   flight: {
@@ -13,7 +16,7 @@ export const ACE = {
   },
   attack: { startDelay: 82, range: scaleTravel(156), cone: 0.58, leadSeconds: 0.34, bandWindow: 11 },
   reengagement: {
-    cadenceSeconds: 12, lateCadenceSeconds: 10, lateAtSeconds: 9 * 60,
+    cadenceSeconds: 8, lateCadenceSeconds: 7, lateAtSeconds: 9 * 60,
     evadeSeconds: 1.5, approachSeconds: 3.6, lineSeconds: 3.5, lineDistance: scaleTravel(90), sideStep: scaleTravel(78),
     turnRate: 1.8, matchAcceleration: scaleTravel(45),
   },

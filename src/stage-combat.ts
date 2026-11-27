@@ -1,4 +1,4 @@
-import type { Ace, AceTell, Effect, Enemy, Flare, Ground, KillCredit, Point, Position, RearBomb, RearGlimpse, Shot,
+import type { Ace, Effect, Enemy, Flare, Ground, KillCredit, Point, Position, RearBomb, RearGlimpse, Shot,
   StageState } from './stage-types.ts';
 import { ACE } from './data/ace.ts';
 import { HANGAR } from './data/meta.ts';
@@ -9,12 +9,13 @@ import { BOOST_SPEED } from './flight.ts';
 import { adjacentBand, bandAltitude, BANDS, canCueAltitude, contactBand, playerBand, SKIM, SKIM_BAND, skimAltitude, type FlightBand } from './bands.ts';
 import { CLOSE_EVOLUTIONS } from './data/close-evolutions.ts';
 import { FLAK_RADIUS, HOSTILE_BOLT_LIFE, HOSTILE_GRAZE_RADIUS, HOSTILE_HIT_RADIUS, HOSTILE_IFRAME_TICKS, hostileShape,
-  MINE_RADIUS, type HostileSourceKind } from './data/hostile-fire.ts';
+  MINE_RADIUS, SURVIVOR_BOLT_SPEED_SCALE, type HostileSourceKind } from './data/hostile-fire.ts';
 import { ROLLS, ROLL_PARRY_XP } from './data/roll.ts';
 import { HOSTILE_SHOT_LIMIT, PLAYER_PROJECTILES, PLAYER_SHOT_LIMIT, REAR_ORDNANCE,
   WEAPON_PROJECTILE_LIMITS } from './data/run-balance.ts';
-import { SURVIVOR_ENEMY_STATS } from './enemy-kinds.ts';
+import { SURVIVOR_ENEMY_STATS, survivorPhaseDamage } from './enemy-kinds.ts';
 import { TWIN_VOLLEYS, WEAPONS, type WeaponId } from './data/items.ts';
+import { interceptSeconds, playerFlightVelocity } from './hostile-aim.ts';
 import type { CombatEvents } from './hostile-events.ts';
 import { advanceEchoDeadlines, buffTuning, criticalDamage, familyBonus, hitWindow, targetCaptureAngleScale, weaponCooldown, weaponDamage } from './loadout.ts';
 import { nearestBand } from './maneuvers.ts';
@@ -94,7 +95,7 @@ export function hostileCanHit(altitude: number, state: Pick<StageState, 'player'
 }
 
 export function hurtPlayer(state: StageState, source?: Position, events?: CombatEvents,
-  rawDamage = state.run ? 12 : 2): void {
+  rawDamage = state.run ? 12 : 2, shot?: Shot): void {
   if (state.invulnerability > 0 || !state.hull) return;
   const p = state.player;
   const hit = state.run ? Math.max(1, Math.round(rawDamage - runStats(state.run).def)) : rawDamage;
@@ -108,7 +109,7 @@ export function hurtPlayer(state: StageState, source?: Position, events?: Combat
   state.lastHitTick = state.tick;
   state.invulnerability = HOSTILE_IFRAME_TICKS * STEP;
   state.effects.push({ kind: 'hit', x: p.x, z: p.z, alt: p.altitude, life: 0.36 });
-  events?.hit?.(damage, source?.x ?? p.x, source?.z ?? p.z, source?.alt ?? p.altitude);
+  events?.hit?.(damage, source?.x ?? p.x, source?.z ?? p.z, source?.alt ?? p.altitude, shot);
 }
 
 export function hurtEnemy(state: StageState, enemy: Enemy, damage: number, credit?: KillCredit, source?: Point): void {
@@ -172,35 +173,35 @@ export function projectileRoom(state: StageState, kind: WeaponId | 'hostile'): n
     Math.max(0, Math.min(PLAYER_SHOT_LIMIT - (state.shots.length - hostile), WEAPON_PROJECTILE_LIMITS[kind] - weapon));
 }
 
-function interceptSeconds(dx: number, dz: number, dy: number, vx: number, vz: number, speed: number): number {
-  const speedDifference = speed ** 2 - vx ** 2 - vz ** 2;
-  const along = dx * vx + dz * vz;
-  const distanceSquared = dx ** 2 + dz ** 2 + dy ** 2;
-  const discriminant = along ** 2 + speedDifference * distanceSquared;
-  if (discriminant < 0) return Infinity;
-  const closing = Math.sqrt(discriminant) - along;
-  return closing > 0 ? distanceSquared / closing : Infinity;
-}
-
 export function fireHostile(state: StageState, source: Position & { kind?: HostileSourceKind; survivorShotDamage?: number },
   speed: number, spread = 0, events?: CombatEvents): void {
   if (!projectileRoom(state, 'hostile')) return;
   const p = state.player;
+  // Spotters already commit their aim when they start the warning. Skimmers keep their low firing plane.
+  const predictive = !!state.run && source.kind !== 'spotter';
+  const aimedIn3d = predictive && source.kind !== 'skimmer';
+  const boltSpeed = predictive ? speed * SURVIVOR_BOLT_SPEED_SCALE : speed;
   let dx = p.x - source.x, dz = p.z - source.z;
-  if (source.kind === 'hound' || source.kind === 'harrier') {
-    // These pursuers fire from offset tail slots. Lead the current course with unguided bolts.
-    const vx = p.vx ?? Math.sin(p.yaw) * state.speed, vz = p.vz ?? Math.cos(p.yaw) * state.speed;
-    const lead = interceptSeconds(dx, dz, 0, vx, vz, speed);
+  let dy = aimedIn3d ? p.altitude - source.alt : 0;
+  if (predictive || source.kind === 'hound' || source.kind === 'harrier') {
+    const velocity = playerFlightVelocity(state);
+    const vy = aimedIn3d ? velocity.alt : 0;
+    const lead = interceptSeconds(dx, dz, dy, velocity.x, velocity.z, boltSpeed, vy);
     if (lead <= HOSTILE_BOLT_LIFE) {
-      dx += vx * lead;
-      dz += vz * lead;
+      dx += velocity.x * lead;
+      dz += velocity.z * lead;
+      dy += vy * lead;
     }
   }
   const yaw = Math.atan2(dx, dz) + spread;
-  const rawDamage = state.run ? source.survivorShotDamage ?? SURVIVOR_ENEMY_STATS[source.kind ?? 'patrol'].shot : 2;
+  const planar = Math.hypot(dx, dz);
+  const speedPerMeter = dy ? boltSpeed / Math.hypot(planar, dy) : 0;
+  const horizontalSpeed = dy ? planar * speedPerMeter : boltSpeed;
+  const rawDamage = state.run ? source.survivorShotDamage
+    ?? survivorPhaseDamage(SURVIVOR_ENEMY_STATS[source.kind ?? 'patrol'].shot, state.tick) : 2;
   const shot: Shot = {
     x: source.x, z: source.z, alt: source.alt, kind: 'hostile',
-    vx: Math.sin(yaw) * speed, vz: Math.cos(yaw) * speed,
+    vx: Math.sin(yaw) * horizontalSpeed, vz: Math.cos(yaw) * horizontalSpeed, ...(dy ? { vy: dy * speedPerMeter } : {}),
     damage: rawDamage, life: HOSTILE_BOLT_LIFE, volley: 0, nearMiss: false, lockId: null,
   };
   state.shots.push(shot);
@@ -208,17 +209,28 @@ export function fireHostile(state: StageState, source: Position & { kind?: Hosti
 }
 
 // --- S7e lane ---
-export function fireAceSalvo(state: StageState, ace: Ace, tell: AceTell, pattern: readonly number[], events?: CombatEvents): void {
-  const guided = tell.kind === 'missile';
-  const speed = BOOST_SPEED * (guided ? ACE.missile.speedScale : ACE.gun.speedScale)
-    * (state.run ? ACE.survivors.projectileSpeedScale : 1);
-  const yaw = Math.atan2(tell.x - ace.x, tell.z - ace.z);
+export function aceProjectileSpeed(kind: 'gun' | 'missile', survivor: boolean): number {
+  return BOOST_SPEED * ACE[kind].speedScale * (survivor ? ACE.survivors.projectileSpeedScale : 1);
+}
+
+export function fireAceSalvo(state: StageState, ace: Ace, kind: 'gun' | 'missile', target: Position,
+  pattern: readonly number[], events?: CombatEvents): void {
+  const guided = kind === 'missile';
+  const speed = aceProjectileSpeed(kind, !!state.run);
+  const dx = target.x - ace.x, dz = target.z - ace.z;
+  const yaw = Math.atan2(dx, dz);
+  const pitch = state.run ? Math.atan2(target.alt - ace.alt, Math.hypot(dx, dz)) : 0;
+  const spread = state.run && !guided ? ACE.survivors.gunSpread : pattern.map(offset => [offset, 0]);
   let room = projectileRoom(state, 'hostile');
-  for (const offset of pattern) {
+  for (const [yawOffset, pitchOffset] of spread) {
     if (room-- <= 0) break;
+    const shotYaw = yaw + yawOffset;
+    const shotPitch = pitch + pitchOffset;
+    const horizontalSpeed = speed * Math.cos(shotPitch);
     const shot: Shot = {
       kind: 'hostile', x: ace.x, z: ace.z, alt: ace.alt,
-      vx: Math.sin(yaw + offset) * speed, vz: Math.cos(yaw + offset) * speed,
+      vx: Math.sin(shotYaw) * horizontalSpeed, vz: Math.cos(shotYaw) * horizontalSpeed,
+      ...(shotPitch ? { vy: Math.sin(shotPitch) * speed } : {}),
       damage: state.run ? ACE.survivors.shotDamage : 2,
       life: guided ? ACE.missile.life : HOSTILE_BOLT_LIFE, volley: 0, nearMiss: false, lockId: null,
       hostileKind: guided ? 'ace-missile' : 'ace-gun',
@@ -228,13 +240,33 @@ export function fireAceSalvo(state: StageState, ace: Ace, tell: AceTell, pattern
   }
 }
 
-function steerAceMissile(shot: Shot, player: Position): void {
+function steerAceMissile(state: StageState, shot: Shot, player: Position): void {
   const yaw = Math.atan2(shot.vx, shot.vz);
-  const turn = ACE.missile.turnRate * STEP;
-  const steering = yaw + clamp(angleTo(yaw, player.x - shot.x, player.z - shot.z), -turn, turn);
-  const speed = Math.hypot(shot.vx, shot.vz);
-  shot.vx = Math.sin(steering) * speed;
-  shot.vz = Math.cos(steering) * speed;
+  let horizontalSpeed = Math.hypot(shot.vx, shot.vz);
+  const turn = (state.run ? ACE.survivors.missileTurnRate : ACE.missile.turnRate) * STEP;
+  let dx = player.x - shot.x, dz = player.z - shot.z;
+  if (state.run) {
+    // Pursuit of the current position would turn a correctly led missile behind a steady pilot.
+    const velocity = playerFlightVelocity(state);
+    const verticalSpeed = shot.vy ?? 0;
+    const speed = Math.hypot(horizontalSpeed, verticalSpeed);
+    let dy = player.alt - shot.alt;
+    const travel = interceptSeconds(dx, dz, dy, velocity.x, velocity.z, speed, velocity.alt);
+    if (travel <= shot.life) {
+      dx += velocity.x * travel;
+      dz += velocity.z * travel;
+      dy += velocity.alt * travel;
+    }
+    const pitch = Math.atan2(verticalSpeed, horizontalSpeed);
+    const targetPitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const pitchTurn = ACE.survivors.missilePitchTurnRate * STEP;
+    const steeringPitch = pitch + clamp(targetPitch - pitch, -pitchTurn, pitchTurn);
+    horizontalSpeed = speed * Math.cos(steeringPitch);
+    shot.vy = speed * Math.sin(steeringPitch);
+  }
+  const steering = yaw + clamp(angleTo(yaw, dx, dz), -turn, turn);
+  shot.vx = Math.sin(steering) * horizontalSpeed;
+  shot.vz = Math.cos(steering) * horizontalSpeed;
 }
 
 type Aim = Position & { vx?: number; vz?: number; id: number; kind?: string };
@@ -732,7 +764,7 @@ export function advanceEnemyHazards(state: StageState, ground: Ground, events?: 
     const contact = state.run ? spheresOverlap3d(playerPoint, 0, mine, MINE_RADIUS)
       : inBand(mine.alt, p.altitude) && Math.hypot(mine.x - p.x, mine.z - p.z) <= MINE_RADIUS;
     if (contact) {
-      hurtPlayer(state, mine, events, state.run ? SURVIVOR_ENEMY_STATS.bomber.contact : 2);
+      hurtPlayer(state, mine, events, state.run ? survivorPhaseDamage(SURVIVOR_ENEMY_STATS.bomber.contact, state.tick) : 2);
       state.effects.push({ kind: 'burst', x: mine.x, z: mine.z, alt: mine.alt, life: 0.52 });
     } else state.enemyMines[alive++] = mine;
   }
@@ -741,7 +773,7 @@ export function advanceEnemyHazards(state: StageState, ground: Ground, events?: 
     if (puff.kind !== 'flak') continue;
     const contact = state.run ? spheresOverlap3d(playerSpatialPoint(p), 0, puff, FLAK_RADIUS)
       : inBand(puff.alt, p.altitude) && Math.hypot(puff.x - p.x, puff.z - p.z) <= FLAK_RADIUS;
-    if (contact) hurtPlayer(state, puff, events, state.run ? SURVIVOR_ENEMY_STATS.turret.shot : 2);
+    if (contact) hurtPlayer(state, puff, events, state.run ? survivorPhaseDamage(SURVIVOR_ENEMY_STATS.turret.shot, state.tick) : 2);
   }
 }
 
@@ -1059,7 +1091,7 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
       advanceRangedShot(state, shot, ground);
       continue;
     }
-    if (shot.kind === 'hostile' && shot.hostileKind === 'ace-missile') steerAceMissile(shot, player);
+    if (shot.kind === 'hostile' && shot.hostileKind === 'ace-missile') steerAceMissile(state, shot, player);
     const dx = shot.vx * STEP, dz = shot.vz * STEP;
     const dy = (shot.vy ?? 0) * STEP;
     const terrain = groundImpact(shot, dx, dz, ground, dy);
@@ -1100,7 +1132,7 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
             // Use a point back along the trajectory even when the previous pose is already inside the hit radius.
             const travel = 12;
             const source = events?.hit ? { x: shot.x - dx * travel, z: shot.z - dz * travel, alt: shot.alt } : undefined;
-            hurtPlayer(state, source, events, state.run ? shot.damage : 2);
+            hurtPlayer(state, source, events, state.run ? shot.damage : 2, shot);
           }
           shot.life = 0;
           stopped = playerHit;

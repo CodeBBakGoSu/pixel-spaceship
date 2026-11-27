@@ -7,6 +7,7 @@ import { REPLAY_DRAFT_PRIORITY, REPLAY_RISK_HULL } from './data/run-balance.ts';
 import { DRAFT_RULES, EVOLUTIONS } from './data/items.ts';
 import { FLY_IN_WORLD, WORLD_TERRAIN } from './data/world.ts';
 import { advancePitch, pitchLimitScale, pitchSpeedFactor, pitchVerticalSpeed, playerFlightSpeeds } from './flight.ts';
+import { playerFlightVelocity } from './hostile-aim.ts';
 import { buffTuning } from './loadout.ts';
 import { LANDMARKS } from './reach.ts';
 import { angleTo, BANDS, BODY_RADIUS, clamp, FLAK_RADIUS, HIT_WINDOW, HOSTILE_HIT_RADIUS, inBand, MINE_RADIUS,
@@ -16,7 +17,7 @@ import type { Enemy, Ground, ManeuverKind, Position, StageInput, StageOptions, S
 
 type PilotMode = 'full' | 'top';
 type Route = Position & { kind: 'ace' | 'enemy' | 'pickup' | 'beacon' | 'home'; flyby?: Enemy['flyby']; skim?: true };
-type AceTactics = Pick<BotProfile, 'aceLead' | 'aceWarningTicks'>;
+type PilotTactics = Pick<BotProfile, 'aceLead' | 'aceWarningTicks' | 'dodgeQuality'>;
 
 function nearest<T extends Position>(items: T[], x: number, z: number, accepts?: (item: T) => boolean): T | null {
   let best: T | null = null, range = Infinity;
@@ -31,7 +32,7 @@ function nearest<T extends Position>(items: T[], x: number, z: number, accepts?:
   return best;
 }
 
-function routeFor(state: StageState, mode: PilotMode, tactics: AceTactics, skimUse: boolean): Route {
+function routeFor(state: StageState, mode: PilotMode, tactics: PilotTactics, skimUse: boolean): Route {
   const p = state.player, ace = activeAce(state);
   if (ace) {
     const skim = ace.band === SKIM_BAND ? true : undefined;
@@ -104,48 +105,51 @@ function crossesThreatBand(state: StageState, threatAltitude: number, climb: num
   return false;
 }
 
-function dodgeClimb(state: StageState, mode: PilotMode, climb: number, agility: number, ground?: Ground): number | undefined {
+function dodgeClimb(state: StageState, mode: PilotMode, climb: number, agility: number, quality: number,
+  ground?: Ground): number | undefined {
   const p = state.player;
-  const ownX = Math.sin(p.yaw) * state.speed, ownZ = Math.cos(p.yaw) * state.speed;
-  const avoid = (threat: Position & { vx?: number; vz?: number }, radius: number): number | undefined => {
+  const own = state.run ? playerFlightVelocity(state) : { x: Math.sin(p.yaw) * state.speed, z: Math.cos(p.yaw) * state.speed };
+  const horizon = BOT_POLICY.lookaheadMin + (BOT_POLICY.lookaheadMax - BOT_POLICY.lookaheadMin) * quality;
+  const avoid = (threat: Position & { vx?: number; vy?: number; vz?: number }, radius: number): number | undefined => {
     const x = threat.x - p.x, z = threat.z - p.z;
-    const vx = (threat.vx ?? 0) - ownX, vz = (threat.vz ?? 0) - ownZ;
+    const vx = (threat.vx ?? 0) - own.x, vz = (threat.vz ?? 0) - own.z;
     const vv = vx * vx + vz * vz;
-    const closest = vv > 0 ? clamp(-(x * vx + z * vz) / vv, 0, BOT_POLICY.lookaheadMax) : 0;
+    const closest = vv > 0 ? clamp(-(x * vx + z * vz) / vv, 0, horizon) : 0;
     if (Math.hypot(x + vx * closest, z + vz * closest) >= radius) return;
     if (mode === 'top') return p.altitude >= BANDS[1] + 10 ? -1 : 1;
-    const terrain = ground?.(p.x + ownX * closest, p.z + ownZ * closest) ?? WORLD_TERRAIN.seaLevel;
+    const terrain = ground?.(p.x + own.x * closest, p.z + own.z * closest) ?? WORLD_TERRAIN.seaLevel;
     const floor = Math.max(MIN_ALTITUDE, terrain + FLY_IN_WORLD.clearance);
-    if (!crossesThreatBand(state, threat.alt, climb, Math.max(closest, 0.2), terrain, floor, agility)) return;
+    const threatAltitude = threat.alt + (state.run ? (threat.vy ?? 0) * closest : 0);
+    if (!crossesThreatBand(state, threatAltitude, climb, Math.max(closest, 0.2), terrain, floor, agility)) return;
     const ceiling = flightCeiling(terrain, !!state.run);
-    const up = floor > threat.alt - 12 || (state.run ? threat.alt < floor + 12 : threat.alt < 86)
-      || (threat.alt <= ceiling - 15 && p.altitude >= threat.alt);
-    const safe = threat.alt + (up ? 12 : -12);
+    const up = floor > threatAltitude - 12 || (state.run ? threatAltitude < floor + 12 : threatAltitude < 86)
+      || (threatAltitude <= ceiling - 15 && p.altitude >= threatAltitude);
+    const safe = threatAltitude + (up ? 12 : -12);
     return up ? clamp((safe - p.altitude) / 2, 0, 1) : clamp((safe - p.altitude) / 2, -1, 0);
   };
   for (const shot of state.shots) {
     if (shot.kind === 'hostile') {
-      const dodge = avoid(shot, HOSTILE_HIT_RADIUS + PILOT_ROUTE.bulletMargin[mode]);
+      const dodge = avoid(shot, HOSTILE_HIT_RADIUS + PILOT_ROUTE.bulletMargin[mode] * quality);
       if (dodge !== undefined) return dodge;
     }
   }
   if (mode === 'full') {
     for (const mine of state.enemyMines) {
-      const dodge = avoid(mine, MINE_RADIUS + PILOT_ROUTE.mineMargin);
+      const dodge = avoid(mine, MINE_RADIUS + PILOT_ROUTE.mineMargin * quality);
       if (dodge !== undefined) return dodge;
     }
     for (const effect of state.effects) {
       if (effect.kind !== 'flak') continue;
-      const dodge = avoid(effect, FLAK_RADIUS + PILOT_ROUTE.flakMargin);
+      const dodge = avoid(effect, FLAK_RADIUS + PILOT_ROUTE.flakMargin * quality);
       if (dodge !== undefined) return dodge;
     }
     for (const enemy of state.enemies) {
       if (enemy.tell?.kind === 'flak' && enemy.tell.until - state.tick <= 45) {
-        const dodge = avoid(enemy.tell, FLAK_RADIUS + PILOT_ROUTE.mineMargin);
+        const dodge = avoid(enemy.tell, FLAK_RADIUS + PILOT_ROUTE.mineMargin * quality);
         if (dodge !== undefined) return dodge;
       }
       if (isBodyHazard(enemy, !!state.run) && !enemy.entry && state.tick > state.bodyGraceUntil) {
-        const dodge = avoid(enemy, BODY_RADIUS + PILOT_ROUTE.bodyMargin);
+        const dodge = avoid(enemy, BODY_RADIUS + PILOT_ROUTE.bodyMargin * quality);
         if (dodge !== undefined) return dodge;
       }
     }
@@ -163,9 +167,10 @@ function rearManeuver(state: StageState, target: Route, angle: number, range: nu
   if (canManeuver(state, kind) && inBand(exitAltitude(altitude, kind), target.alt)) return kind;
 }
 
-function dodgeAceWarning(state: StageState, tactics: AceTactics): number | undefined {
+function dodgeAceWarning(state: StageState, tactics: PilotTactics): number | undefined {
   const ace = state.boss, p = state.player, tell = ace?.tell;
-  if (!ace?.tail || !tell || tell.kind === 'roll' || tell.until - state.tick > tactics.aceWarningTicks
+  const warningTicks = state.run ? Math.min(tactics.aceWarningTicks, ACE_PILOT.survivorWarningTicks) : tactics.aceWarningTicks;
+  if ((!state.run && !ace?.tail) || !tell || tell.kind === 'roll' || tell.until - state.tick > warningTicks
     || !inBand(p.altitude, tell.alt, ACE_PILOT.warningMargin)) return;
   const up = p.skim || p.altitude > tell.alt;
   const safe = tell.alt + (up ? ACE_PILOT.warningClimb : -ACE_PILOT.warningClimb);
@@ -173,7 +178,7 @@ function dodgeAceWarning(state: StageState, tactics: AceTactics): number | undef
 }
 
 export function autopilotInput(state: StageState, mode: PilotMode = 'full', ground?: Ground,
-  tactics: AceTactics = BOT_PROFILES.skilled, skimUse = mode === 'full'): StageInput {
+  tactics: PilotTactics = BOT_PROFILES.skilled, skimUse = mode === 'full'): StageInput {
   if (state.phase === 'chest') {
     return { chestPick: state.chestReveal ? 'continue' : chestEvolutions(state)[0] ?? 'open' };
   }
@@ -214,7 +219,8 @@ export function autopilotInput(state: StageState, mode: PilotMode = 'full', grou
     else if (target.kind === 'ace' || (target.kind === 'enemy' && Math.abs(angle) < 0.35 && range < PILOT_ROUTE.cockpitRange)) view = 'cockpit';
   }
   const dodge = state.invulnerability === 0
-    ? dodgeClimb(state, mode, climb, agility, ground) ?? (mode === 'full' ? dodgeAceWarning(state, tactics) : undefined) : undefined;
+    ? dodgeClimb(state, mode, climb, agility, state.run ? tactics.dodgeQuality : 1, ground)
+      ?? (mode === 'full' ? dodgeAceWarning(state, tactics) : undefined) : undefined;
   const maneuver = mode === 'full' && !approachSkim && !acceptingPass && dodge === undefined ? rearManeuver(state, target, angle, range) : undefined;
   const extend = mode === 'full' && !acceptingPass && target.kind === 'enemy' && Math.abs(angle) > Math.PI * 0.86
     && range > PILOT_ROUTE.extensionMinRange && range < PILOT_ROUTE.reversalMinRange && !state.boundaryWarning && canManeuver(state, 'immelmann');

@@ -183,7 +183,7 @@ export function buildDraftCardModel(card: DraftCard, run: RunProgression, langua
   const weapon = isWeaponId(id), buff = isBuffId(id);
   const family = weapon ? WEAPONS[id].family : buff ? 'buff' : category === 'stat' ? 'stat' : 'supply';
   const copyKey = `item.${id}` as const;
-  const maxLevel = weapon || buff ? card.maxLevel : 0;
+  const maxLevel = weapon || buff || id === 'stat-hp' ? card.maxLevel : 0;
   const { perLevel, minimum } = STAT_UPGRADES['stat-aspd'];
   const description = id === 'stat-aspd' && 1 - perLevel * nextLevel < minimum
     ? t('draft.aspdFloor', { from: (1 - perLevel * currentLevel).toFixed(2), to: minimum.toFixed(2) })

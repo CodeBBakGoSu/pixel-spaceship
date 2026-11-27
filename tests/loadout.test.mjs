@@ -137,6 +137,22 @@ test('Max HP and the last-resort repair card restore 15 hull through the in-game
   }
 });
 
+test('refueling from a capped draft fills the boost meter without affecting hull', () => {
+  const state = start();
+  state.hull = 90;
+  state.maxHull = 130;
+  state.boost = 0;
+  state.run.weaponLevels.twin = 7;
+  state.run.weaponSlots = 1;
+  state.run.buffSlots = 0;
+  state.run.statLevels = { 'stat-atk': 15, 'stat-aspd': 11, 'stat-def': 10, 'stat-spd': 6, 'stat-hp': 2 };
+  state.xp = runXpCost(1);
+  stepStage(state, {}, ground);
+  assert.deepEqual(state.draft, ['credits', 'repair', 'refuel']);
+  stepStage(state, { pick: 'refuel' }, ground);
+  assert.deepEqual([state.boost, state.hull, state.maxHull], [1, 90, 130]);
+});
+
 test('a risky upgrade costs 10 hull and is unavailable at that threshold', () => {
   for (const hull of [10, 40]) {
     const state = createStage(parseStageOptions('?mode=survivors&t=0&seed=9'), ground);

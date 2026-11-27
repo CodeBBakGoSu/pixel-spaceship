@@ -16,8 +16,8 @@ export type ThreatBudgetState = { spends: ThreatSpend[] };
 
 export const THREAT_BUDGET = {
   windowTicks: 20 * TICKS_PER_SECOND,
-  firstMinutePoints: 4,
-  minuteScale: 1.15,
+  firstMinutePoints: 7,
+  minuteScale: 1.18,
   growthMinutes: 7,
   maxDirections: 2,
   directionTicks: Math.ceil(HOSTILE_BOLT_LIFE * TICKS_PER_SECOND),

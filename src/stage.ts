@@ -23,11 +23,12 @@ import { BILL_CREDIT_BONUS, LEGACY_BOSS_SECONDS, LEGACY_END_SECONDS, PICKUP_LIMI
 import { HEAT_TIERS } from './data/meta.ts';
 import { CHESTS, DRAFT_RULES } from './data/items.ts';
 import { billXpScale, createBillState, finishBillTick, noteBillKill, noteBillPickup, startBillTick } from './bills.ts';
-import { chestDefinition, collectChest, createChestState, dropCarrierChest, rollChestRewards } from './chests.ts';
+import { chestDefinition, chestEvolutions, collectChest, createChestState, dropCarrierChest, offerDeferredEvolution,
+  rollChestRewards } from './chests.ts';
 import { buffTuning } from './loadout.ts';
 import { aceRank, createLegacyRunMetrics, createRunMetrics, draftPool, hangarLoadout, normalizeHeat, normalizeLegacyProfile,
   normalizeProfile, settleRun } from './meta.ts';
-import { applyRunPick, availableEvolutions, banishRunCard, createProgression, evolveWeapon, openRunDraft,
+import { applyRunPick, banishRunCard, createProgression, evolveWeapon, openRunDraft,
   rerollRunDraft, rollBonusUpgrade, runStats, runXpCost, skipRunDraft, updateRunSlots, type DraftCard } from './progression.ts';
 import { advanceRangedWeapons } from './ranged-weapons.ts';
 import { advanceSupportWeapons } from './support-weapons.ts';
@@ -112,7 +113,7 @@ export function requiredXp(level: number, survivor = false): number | null {
 function openDraft(state: StageState, pending: Outcome | null): void {
   if (state.run) {
     refreshDraftPool(state);
-    state.draft = openRunDraft(state.run, state.hull > DRAFT_RULES.riskHull).map(card => card.id);
+    state.draft = openRunDraft(state.run, state.hull > DRAFT_RULES.riskHull, state.chests.firstEvolutionPending).map(card => card.id);
   } else {
     const nextTwin: DraftId = state.twinRank === 1 ? 'twin-2' : 'twin-3';
     const choices: DraftId[] = [nextTwin];
@@ -146,6 +147,8 @@ function resumePlay(state: StageState): void {
   if (pending && captured) {
     state.resultPending = null;
     finish(state, pending);
+  } else if (offerDeferredEvolution(state)) {
+    openChest(state, pending);
   } else if (nextCost !== null && state.xp >= nextCost) {
     openDraft(state, pending);
   } else {
@@ -155,10 +158,7 @@ function resumePlay(state: StageState): void {
   }
 }
 
-export function chestEvolutions(state: StageState) {
-  return state.run && CHESTS.some(chest => chest.id === state.chests.offer && chest.kind === 'evolution')
-    ? availableEvolutions(state.run) : [];
-}
+export { chestEvolutions } from './chests.ts';
 
 export function grantBonusUpgrade(state: StageState, rng: { rng: number }): ChestReward | null {
   if (!state.run) return null;
@@ -173,12 +173,22 @@ function refreshDraftPool(state: StageState): void {
   if (state.run && !state.daily) Object.assign(state.run, draftPool(state.profile, state.metrics));
 }
 
+function openChest(state: StageState, pending: Outcome | null): void {
+  if (state.chests.offer) state.hull = Math.min(state.maxHull, state.hull + chestDefinition(state.chests.offer).heal);
+  state.phase = 'chest';
+  state.resultPending = pending;
+  state.boosting = false;
+  state.boostRelease = true;
+}
+
 function resolveChest(state: StageState, choice: NonNullable<StageInput['chestPick']>): void {
   const { offer } = state.chests;
+  const deferred = offer === 'first-evolution' && state.chests.firstEvolutionPending;
   if (!state.run) return;
   if (state.chestReveal) {
     if (choice === 'continue') {
-      if (offer) state.chests.opened++;
+      if (deferred && state.chestReveal.some(item => item.kind === 'evolution')) delete state.chests.firstEvolutionPending;
+      else if (offer) state.chests.opened++;
       state.chests.offer = null;
       state.chestReveal = null;
       state.graceUntil = state.tick + 18;
@@ -191,11 +201,12 @@ function resolveChest(state: StageState, choice: NonNullable<StageInput['chestPi
   if (candidates.length ? choice === 'open' || !candidates.includes(choice) : choice !== 'open') return;
   const evolved = choice === 'open' ? null : evolveWeapon(state.run, choice);
   const reward: ChestReward[] = evolved ? [{ kind: 'evolution', id: evolved }] : [];
-  const upgrades = rollChestRewards(state, offer, !!evolved);
+  const upgrades = deferred ? 0 : rollChestRewards(state, offer, !!evolved);
   for (let i = 0; i < upgrades; i++) {
     const upgrade = grantBonusUpgrade(state, state.streams.chest);
     if (upgrade) reward.push(upgrade);
   }
+  if (offer === 'first-evolution' && !evolved) state.chests.firstEvolutionPending = true;
   state.chestReveal = reward;
 }
 
@@ -226,6 +237,7 @@ function applyGearEffects(state: StageState, card: DraftCard, previousHullBonus:
   const risk = card.variant === 'risky' ? DRAFT_RULES.riskHull : 0;
   state.maxHull += hullGain;
   state.hull = Math.min(state.maxHull, state.hull + hullGain + repair - risk);
+  if (card.id === 'refuel') state.boost = 1;
   state.twinRank = (run.weaponLevels.twin ?? 1) >= 3 ? 3 : run.weaponLevels.twin === 2 ? 2 : 1;
   state.podRank = (run.weaponLevels.pods ?? 0) >= 2 ? 2 : 1;
 }
@@ -901,8 +913,9 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   }
   if (state.phase === 'draft') {
     const run = state.run;
-    if (run && input.reroll && rerollRunDraft(run)) state.draft = run.cards.map(card => card.id);
-    else if (run && input.banish && banishRunCard(run, input.banish)) state.draft = run.cards.map(card => card.id);
+    const focusEvolution = state.chests.firstEvolutionPending;
+    if (run && input.reroll && rerollRunDraft(run, focusEvolution)) state.draft = run.cards.map(card => card.id);
+    else if (run && input.banish && banishRunCard(run, input.banish, focusEvolution)) state.draft = run.cards.map(card => card.id);
     else if (run && input.skip && skipRunDraft(run)) finishDraft(state);
     else if (input.pick) selectDraft(state, input.pick);
     return;
@@ -1047,7 +1060,7 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
       const contact = state.run ? spheresOverlap3d(playerSpatialPoint(p), 0, enemy, BODY_RADIUS)
         : inBand(enemy.alt, p.altitude) && Math.hypot(enemy.x - p.x, enemy.z - p.z) < BODY_RADIUS;
       if (enemy.hp && !enemy.entry && isBodyHazard(enemy, !!state.run) && contact) {
-        hurtPlayer(state, enemy, events, enemyContactDamage(enemy, !!state.run));
+        hurtPlayer(state, enemy, events, enemyContactDamage(enemy, !!state.run, state.tick));
         if (!enemy.carrier && !enemy.eliteSquad) enemy.hp = 0;
       }
     }
@@ -1065,13 +1078,7 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   const outcome = state.tick >= endTick(state) ? defeated ? 'clear' : 'timeout' : null;
   const cost = requiredXp(state.level, !!state.run);
   if (!state.hull) finish(state, 'lost');
-  else if (state.run && (state.chestReveal || collectChest(state))) {
-    if (state.chests.offer) state.hull = Math.min(state.maxHull, state.hull + chestDefinition(state.chests.offer).heal);
-    state.phase = 'chest';
-    state.resultPending = outcome;
-    state.boosting = false;
-    state.boostRelease = true;
-  }
+  else if (state.run && (state.chestReveal || offerDeferredEvolution(state) || collectChest(state))) openChest(state, outcome);
   else if (outcome && state.run && state.pickups.some(pickup => pickup.capture)) finish(state, outcome);
   else if (cost !== null && state.xp >= cost) openDraft(state, outcome);
   else if (outcome) finish(state, outcome);

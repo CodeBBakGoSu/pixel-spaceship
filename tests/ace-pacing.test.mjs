@@ -6,7 +6,7 @@ import { BOOST_SPEED } from '../src/flight.ts';
 import { ROLLS } from '../src/data/roll.ts';
 import { advanceAce, makeAce } from '../src/ace.ts';
 import { SKIM_BAND } from '../src/bands.ts';
-import { aceVulnerable, advanceShots, BANDS, hurtAce, TICKS_PER_SECOND } from '../src/stage-combat.ts';
+import { aceVulnerable, advanceShots, BANDS, hurtAce, STEP, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { activeAce, createStage, parseStageOptions, RUN_BOSS_TICK, RUN_END_TICK, stepStage } from '../src/stage.ts';
 
 const ground = () => 0;
@@ -54,10 +54,10 @@ test('a distant pilot gets a local Ace intercept and cover after leaving the ori
   assert.ok(state.enemies.every(enemy => Math.hypot(enemy.x - ace.x, enemy.z - ace.z) < 130));
 });
 
-test('the Survivors Ace has 2200 base hull and Legacy keeps 42', () => {
+test('the Survivors Ace has the tuned base hull and Legacy keeps 42', () => {
   const state = stage();
-  assert.equal(state.boss.hp, 2200);
-  assert.equal(state.boss.maxHp, 2200);
+  assert.equal(state.boss.hp, ACE.hull.survivors);
+  assert.equal(state.boss.maxHp, ACE.hull.survivors);
   const legacy = stage('?mode=legacy&fixture=ace');
   assert.equal(legacy.boss.hp, 42);
 });
@@ -144,12 +144,12 @@ for (const kind of ['gun', 'missile']) {
     assert.equal(state.shots.length, 0);
     state.tick++;
     advanceAce(state, ground);
-    assert.equal(state.shots.length, ACE_PHASES[2][kind].length);
+    assert.equal(state.shots.length, kind === 'gun' ? ACE.survivors.gunSpread.length : ACE_PHASES[2].missile.length);
     assert.ok(state.shots.every(shot => shot.kind === 'hostile' &&
       (kind === 'missile') === (shot.hostileKind === 'ace-missile')));
     const expectedSpeed = BOOST_SPEED * ACE[kind].speedScale * ACE.survivors.projectileSpeedScale;
-    assert.ok(state.shots.every(shot => Math.abs(Math.hypot(shot.vx, shot.vz) - expectedSpeed) < 1e-9));
-    assert.ok(state.shots.every(shot => shot.damage === 24));
+    assert.ok(state.shots.every(shot => Math.abs(Math.hypot(shot.vx, shot.vz, shot.vy ?? 0) - expectedSpeed) < 1e-9));
+    assert.ok(state.shots.every(shot => shot.damage === ACE.survivors.shotDamage));
   });
 }
 
@@ -158,22 +158,68 @@ test('Ace refire delay uses the Survivors phase interval at Heat 0', () => {
   const fireAt = ace.tell.until;
   state.tick = fireAt;
   advanceAce(state, ground);
-  assert.equal(ace.attackAt - fireAt, Math.round(ACE_PHASES[2].fireTicks * 0.75));
+  assert.equal(ace.attackAt - fireAt, Math.round(ACE_PHASES[2].fireTicks * ACE.survivors.fireIntervalScale));
 });
 
-test('a live Survivors gun tell leads the pilot through its warning interval', () => {
-  const state = stage('?fixture=ace&cue=gun'), ace = state.boss;
-  ace.tell = null;
-  state.threatBudget.spends = [];
-  state.tick = ace.attackAt;
-  const { x, z } = state.player;
-  state.player.vx = 12;
-  state.player.vz = 88;
+function salvoPass({ speed = 88, bank = 0, altitudeOffset = 0, phase = 1, kind = 'gun', halo = false } = {}) {
+  const state = stage('?mode=survivors&autoplay=1');
+  state.tick = RUN_BOSS_TICK;
+  const player = state.player;
+  Object.assign(player, { x: 0, z: 0, altitude: BANDS[1], yaw: 0, vx: 0, vz: speed });
+  state.speed = speed;
+  const [x, z] = halo ? [0, 180] : altitudeOffset ? [100, 180] : [160, -120];
+  if (halo) state.run.evolutions.pods = 'aegis-halo';
+  const ace = state.boss = makeAce(state, x, z, ground);
+  Object.assign(ace, {
+    alt: player.altitude - altitudeOffset, vx: 0, vz: speed,
+    phase, hp: ace.maxHp * [1, 0.52, 0.24][phase - 1],
+    attackAt: state.tick, rollReadyAt: Infinity, bandAt: Infinity,
+    attacks: kind === 'missile' ? ACE_PHASES[phase].missileEvery - 1 : 0,
+  });
+  if (!altitudeOffset) ace.reengagement = { phase: 'line', startedAt: state.tick, lineUntil: state.tick + 120, side: 1 };
   advanceAce(state, ground);
-  assert.equal(ace.tell?.kind, 'gun');
-  const lead = ACE.attack.leadSeconds + ACE.gun.warningTicks / TICKS_PER_SECOND;
-  assert.equal(ace.tell.x, x + 12 * lead);
-  assert.equal(ace.tell.z, z + 88 * lead);
+  const tell = ace.tell;
+  assert.equal(tell?.kind, kind);
+  let firedAt;
+  const events = { aceTellFired(fired) {
+    firedAt = state.tick;
+    assert.equal(fired.course.tick, tell.until - ACE.lock.dodgeTicks - 1, 'the predicted course freezes at the visible dodge window');
+  } };
+  while (state.tick < tell.until + 2 * TICKS_PER_SECOND) {
+    state.tick++;
+    if (state.tick >= tell.since + 7) player.yaw += bank * STEP;
+    player.vx = Math.sin(player.yaw) * speed;
+    player.vz = Math.cos(player.yaw) * speed;
+    player.x += player.vx * STEP;
+    player.z += player.vz * STEP;
+    if (ace.tell) advanceAce(state, ground, events);
+    advanceShots(state, ground);
+  }
+  assert.equal(firedAt, tell.until, 'the salvo fires after its full warning');
+  return state;
+}
+
+test('live Survivors gun salvos intersect a steady pilot at both cruise and boost', () => {
+  for (const speed of [88, 155]) assert.equal(salvoPass({ speed }).hitsTaken, 1, `pilot speed ${speed}`);
+});
+
+test('the Survivors gun can hit a pilot within lock altitude who is above the flat-shot collision radius', () => {
+  assert.equal(salvoPass({ altitudeOffset: 8 }).hitsTaken, 1);
+});
+
+test('the last-phase gun can hit a steady pilot while a bank away beats the locked aim', () => {
+  assert.equal(salvoPass({ phase: 3 }).hitsTaken, 1);
+  assert.equal(salvoPass({ phase: 3, bank: -1.65 }).hitsTaken, 0);
+});
+
+test('paired Survivors missiles lead a steady pilot and can be escaped by banking away', () => {
+  assert.equal(salvoPass({ phase: 2, kind: 'missile' }).hitsTaken, 1);
+  assert.equal(salvoPass({ phase: 2, kind: 'missile', bank: -1.65 }).hitsTaken, 0);
+});
+
+test('the Ace can descend on a level pilot through the opening in the Aegis Halo', () => {
+  assert.equal(salvoPass({ phase: 3, halo: true }).hitsTaken, 0, 'the halo intercepts a level gun salvo');
+  assert.equal(salvoPass({ phase: 3, kind: 'missile', halo: true }).hitsTaken, 1);
 });
 
 test('a guided Ace missile travels through the existing same-band parry path', () => {

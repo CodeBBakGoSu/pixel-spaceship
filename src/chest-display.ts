@@ -1,8 +1,10 @@
+import { chestEvolutions } from './chests.ts';
 import type { CacheCue } from './combat-audio.ts';
+import { FIRST_EVOLUTION_CLAIM_SECONDS } from './data/chest-tuning.ts';
 import { CHESTS, DRAFT_RULES, EVOLUTIONS } from './data/items.ts';
 import { createGearIcon, type GearIconId } from './gear-icons.ts';
 import type { createTranslator } from './i18n.ts';
-import { chestEvolutions } from './stage.ts';
+import { clockText } from './numeric-hud.ts';
 import type { ChestReward, StageInput, StageState } from './stage-types.ts';
 
 type Translate = ReturnType<typeof createTranslator>;
@@ -96,9 +98,12 @@ export function createChestDisplay(root: HTMLElement, pick: (action: StageInput[
       kicker.textContent = presentation === 'jackpot' ? t('chest.jackpot')
         : t(!chest ? 'bill.cache' : presentation === 'evolution' ? 'chest.evolution' : 'chest.supply');
       kicker.hidden = !reward;
+      const level = DRAFT_RULES.maxWeaponLevel;
       detail.textContent = reward ? reward.length ? '' : t('chest.noUpgrades')
         : candidates.length ? t('chest.pick')
-          : evolving ? t('chest.fallback', { level: DRAFT_RULES.maxWeaponLevel }) : t('chest.supplyCopy');
+          : chest?.id === 'first-evolution' ? t('chest.defer', { level, time: clockText(FIRST_EVOLUTION_CLAIM_SECONDS) })
+            : evolving ? t('chest.fallback', { level })
+            : t('chest.supplyCopy');
       detail.hidden = !detail.textContent;
       choices.replaceChildren(...candidates.map(weapon => {
         const button = document.createElement('button');

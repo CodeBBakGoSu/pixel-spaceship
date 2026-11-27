@@ -8,12 +8,14 @@ import { ENEMY_KINDS } from './enemy-kinds.ts';
 import { advanceBank, advanceBankDrive, advanceBankDrop, bankThrustFactor, bankYawRate, BOOST_SPEED, CRUISE_SPEED } from './flight.ts';
 import { flightCeiling } from './maneuvers.ts';
 import { planFlyIn, sampleFlyIn } from './fly-in.ts';
+import { interceptSeconds, playerFlightVelocity } from './hostile-aim.ts';
 import type { CombatEvents } from './hostile-events.ts';
 import { findRally } from './reach.ts';
 import { rollAltitude, rollLateralStep } from './roll.ts';
 import { enemyLimit } from './spawn-director.ts';
-import { angleTo, clamp, fireAceSalvo, HIT_WINDOW, impactTime, inBand, MAX_ALTITUDE, STEP, TWIN_CONE,
+import { aceProjectileSpeed, angleTo, clamp, fireAceSalvo, HIT_WINDOW, impactTime, inBand, MAX_ALTITUDE, STEP, TWIN_CONE,
   VERTICAL_SPEED } from './stage-combat.ts';
+import { add3d, playerSpatialPoint, scale3d } from './spatial.ts';
 import { makeEnemy, spawnEscortGnats } from './stage-enemies.ts';
 import { random, rngStream } from './stage-random.ts';
 import { TICKS_PER_SECOND } from './simulation-time.ts';
@@ -32,11 +34,28 @@ function aceFireTicks(state: StageState, tuning: (typeof ACE_PHASES)[keyof typeo
   return Math.max(1, Math.round(tuning.fireTicks * ACE.survivors.fireIntervalScale * HEAT_TIERS[state.heat].shotIntervalScale));
 }
 
-function aceAimPoint(state: StageState, ace: Ace, kind: 'gun' | 'missile'): Position {
+function aceIntercept(origin: Position, kind: 'gun' | 'missile', course: NonNullable<AceTell['course']>, delay: number): Position {
+  const { position, velocity } = course;
+  const target = add3d(position, scale3d(velocity, delay));
+  const speed = aceProjectileSpeed(kind, true);
+  const travel = interceptSeconds(target.x - origin.x, target.z - origin.z, target.alt - origin.alt,
+    velocity.x, velocity.z, speed, velocity.alt);
+  const life = kind === 'gun' ? HOSTILE_BOLT_LIFE : ACE.missile.life;
+  return travel <= life ? add3d(target, scale3d(velocity, travel)) : target;
+}
+
+function aceAimPoint(state: StageState, ace: Ace, kind: 'gun' | 'missile', warningTicks: number = ACE[kind].warningTicks):
+  Position & Pick<AceTell, 'course'> {
   const { player } = state;
-  // A tell starts before the salvo, so its horizontal aim includes the warning interval.
-  const lead = ACE.attack.leadSeconds + (state.run ? ACE[kind].warningTicks / TICKS_PER_SECOND : 0);
-  return { x: player.x + (player.vx ?? 0) * lead, z: player.z + (player.vz ?? 0) * lead, alt: ace.alt };
+  if (!state.run) {
+    const lead = ACE.attack.leadSeconds;
+    return { x: player.x + (player.vx ?? 0) * lead, z: player.z + (player.vz ?? 0) * lead, alt: ace.alt };
+  }
+  const course = { tick: state.tick, position: playerSpatialPoint(player), velocity: playerFlightVelocity(state) };
+  const warning = warningTicks * STEP;
+  const launch = add3d(ace, scale3d({ x: ace.vx, z: ace.vz, alt: 0 }, warning));
+  const target = aceIntercept(launch, kind, course, warning);
+  return { x: target.x, z: target.z, alt: ace.alt, course };
 }
 
 export function aceHull(state: Pick<StageState, 'run' | 'heat'>): number {
@@ -186,6 +205,16 @@ function keepReengagementInBounds(state: StageState, ace: Ace, previous: { x: nu
   }
 }
 
+function missileAttackAltitude(ace: Ace, floor: number, ceiling: number): number | null {
+  const tell = ace.tell;
+  if (tell?.kind !== 'missile' || !tell.line || !tell.course) return null;
+  const offset = ACE.survivors.missileAltitudeOffset;
+  // The approach can shoot through the opening above or below a level defensive halo.
+  const above = ceiling - tell.alt, below = tell.alt - floor;
+  const direction = above >= offset || above >= below ? 1 : -1;
+  return clamp(tell.alt + direction * offset, floor, ceiling);
+}
+
 function updateFlight(state: StageState, ace: Ace, ground: Ground): void {
   const { player: p, tick } = state;
   const tuning = ACE_PHASES[ace.phase], data = ACE.flight;
@@ -208,10 +237,12 @@ function updateFlight(state: StageState, ace: Ace, ground: Ground): void {
     ace.boosting = false;
     const ceiling = state.run ? flightCeiling(ground(ace.x, ace.z), true) : MAX_ALTITUDE;
     const floor = Math.min(ceiling, ground(ace.x, ace.z) + data.clearance);
-    const desired = clamp(p.altitude, floor, ceiling);
-    const change = clamp(desired - ace.alt, -VERTICAL_SPEED * STEP, VERTICAL_SPEED * STEP);
+    const attackAltitude = missileAttackAltitude(ace, floor, ceiling);
+    const desired = attackAltitude ?? clamp(p.altitude, floor, ceiling);
+    const rate = attackAltitude === null ? VERTICAL_SPEED : ACE.survivors.missileClimbSpeed;
+    const change = clamp(desired - ace.alt, -rate * STEP, rate * STEP);
     ace.alt = clamp(ace.alt + change, floor, ceiling);
-    ace.pitch = change / (VERTICAL_SPEED * STEP) * data.pitchScale;
+    ace.pitch = change / (rate * STEP) * data.pitchScale;
     ace.bankDrop = 0;
     return;
   }
@@ -262,9 +293,10 @@ function updateFlight(state: StageState, ace: Ace, ground: Ground): void {
   const lockedAltitude = ace.tell && ace.tell.kind !== 'roll' ? ace.tell.alt + ace.bankDrop : null;
   const ceiling = state.run ? flightCeiling(groundHeight, true) : MAX_ALTITUDE;
   const floor = Math.min(ceiling, groundHeight + (ace.band === SKIM_BAND ? SKIM.minClearance : data.clearance));
-  const desired = lockedAltitude ?? (reengagement
+  const attackAltitude = missileAttackAltitude(ace, floor, ceiling);
+  const desired = attackAltitude ?? lockedAltitude ?? (reengagement
     ? clamp(p.altitude, floor, ceiling) : flightAltitude(ace.band, groundHeight));
-  const rate = VERTICAL_SPEED * data.verticalScale;
+  const rate = attackAltitude === null ? VERTICAL_SPEED * data.verticalScale : ACE.survivors.missileClimbSpeed;
   const change = clamp(desired - ace.alt - ace.bankDrop, -rate * STEP, rate * STEP);
   ace.pitch = ace.roll ? 0 : change / (rate * STEP) * data.pitchScale;
   if (!reengagement && ace.band === SKIM_BAND
@@ -290,7 +322,7 @@ function incomingFire(state: StageState, ace: Ace): boolean {
   return false;
 }
 
-export function setAceTell(state: StageState, ace: Ace, kind: AceTell['kind'], target: Position, events?: CombatEvents,
+export function setAceTell(state: StageState, ace: Ace, kind: AceTell['kind'], target: Position & Pick<AceTell, 'course'>, events?: CombatEvents,
   spendThreat: ThreatSpendHook = trySpendThreat): boolean {
   if (state.run && kind !== 'roll' && !spendThreat(state, {
     tick: state.tick + ACE[kind].warningTicks,
@@ -361,7 +393,9 @@ function reengagementLineLock(state: StageState, ace: Ace): boolean {
 function lostAttackLock(state: StageState, ace: Ace, tell: AceTell): boolean {
   const { player: p, tick } = state;
   const dx = p.x - ace.x, dz = p.z - ace.z;
-  if (!inBand(p.altitude, tell.alt, ACE.attack.bandWindow) || Math.hypot(dx, dz) > ACE.attack.range
+  const { course } = tell;
+  const trackedAltitude = course ? course.position.alt + course.velocity.alt * (tick - course.tick) * STEP : tell.alt;
+  if (!inBand(p.altitude, trackedAltitude, ACE.attack.bandWindow) || Math.hypot(dx, dz) > ACE.attack.range
     || !tell.line && !reengagementLineLock(state, ace) && Math.abs(angleTo(ace.yaw, dx, dz)) > ACE.lock.releaseCone) return true;
   // Only an accepted maneuver's first tick counts, not its whole animation or a held input.
   const dodgeWindow = aceDodgeWindow(tell, tick)
@@ -376,7 +410,14 @@ function updateTell(state: StageState, ace: Ace, events?: CombatEvents,
   const tell = ace.tell;
   if (tell) {
     const lost = tell.kind !== 'roll' && lostAttackLock(state, ace, tell);
-    if (!lost && tick < tell.until) return;
+    if (!lost && tick < tell.until) {
+      // Track through the warning and hold the course once the visible dodge window opens.
+      if (tell.kind !== 'roll' && tell.course && !aceDodgeWindow(tell, tick)) {
+        const { x, z, course } = aceAimPoint(state, ace, tell.kind, tell.until - tick);
+        Object.assign(tell, { x, z, course });
+      }
+      return;
+    }
     if (!lost && tell.kind !== 'roll' && tick === tell.until && aceDodgeWindow(tell, tick)
       && pendingSpace?.graceTicks) {
       tell.dodgeGraceUntil = tick + pendingSpace.graceTicks;
@@ -394,7 +435,9 @@ function updateTell(state: StageState, ace: Ace, events?: CombatEvents,
       const fireTicks = aceFireTicks(state, tuning);
       if (!lost) {
         events?.aceTellFired?.(tell);
-        fireAceSalvo(state, ace, tell, tuning[tell.kind], events);
+        // Correct for the Ace's actual launch position while keeping the pilot's warned flight path locked.
+        const target = tell.course ? aceIntercept(ace, tell.kind, tell.course, (tick - tell.course.tick) * STEP) : tell;
+        fireAceSalvo(state, ace, tell.kind, target, tuning[tell.kind], events);
         ace.attackAt = Math.max(tell.until, tick) + fireTicks;
       } else ace.attackAt = tell.until + fireTicks;
     }
@@ -458,11 +501,10 @@ export function advanceAce(state: StageState, ground: Ground, events?: CombatEve
     Object.assign(ace, sampleFlyIn(ace.entry, state.tick, ground));
     if (state.tick < ace.entry.arriveAt) return;
     delete ace.entry;
-    ace.attackAt = state.tick + ACE.attack.startDelay;
     if (state.run) {
-      ace.reengagement ??= { phase: 'evade', startedAt: state.tick, side: ace.side };
-      setAceTell(state, ace, 'gun', aceAimPoint(state, ace, 'gun'), events, spendThreat);
-    }
+      ace.attackAt = state.tick;
+      ace.reengagement ??= { phase: 'approach', startedAt: state.tick, side: ace.side };
+    } else ace.attackAt = state.tick + ACE.attack.startDelay;
   }
   updatePhase(state, ace, ground, events, observe);
   if (ace.roll && ++ace.roll.elapsed >= ROLLS.barrel.ticks) ace.roll = null;
