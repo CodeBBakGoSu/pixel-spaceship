@@ -12,6 +12,7 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 6. Keep determinism: render-only changes must keep replay hashes identical; gameplay changes update golden hashes on purpose and re-run `npm run sim -- --profile skilled|average|weak --seeds 100`.
 
 ## Current state
+- `dev1.2-ui-balance`의 `52fc18f`에서 생존자 HUD, 100 HP, 4종 강화 카드, 정예·보스 일정을 개편했다. 100시드 재검증에서 레벨업 중앙값은 숙련 38회, 평균 38회, 초보 39회다. 평균 Ace 격파율 100%는 목표 상한 80%를 넘었다. [개편 사양과 검증 결과](UI_BALANCE_OVERHAUL.md)
 - [한국어 위키](wiki/README.md): 공개판·개발판·실험을 구분하는 진입점. 아래 수치와 작업 번호는 각 기준 커밋 당시 기록이며, 계획 작업 #7(스웜)은 GitHub PR #7(Ace 회피)과 다르다.
 - `dev1.2` 통합 후보는 `renderer-proto` `2befca5`(PR #10–#17의 10분 연속 비행 개편·분별 적/중간보스·선택 VFX·모바일 cue·Ace 난도)와 `dev1.0` `d7feaf5`(P1 타격음·상자 연출·탄 궤적, 진단 도구)를 합친다. XP/Seeker/Twin 실험은 dev1.0과 같이 기본값으로 되살리지 않으며 `main`은 그대로다. 통합본 검증: `npm test` 793/793, `npm run build` 통과. 이 병합만의 100시드 시뮬과 실기기 FPS는 미측정이다.
 - 다음 기능(설계만 완료): P0 무기 자체의 강점과 약점 → P1 타격음·상자 잭팟·탄 궤적 → P2 패배 후 격납고 강화·일반 무기 풀 확장. [담당별 인수 기준](SURVIVORS_PLAN.md#pillars). 기존 #1·2·4·8 검증은 병행하며 세 기능의 체감·수치는 아직 측정하지 않음.
@@ -24,6 +25,13 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 - Stage C and its pursuit follow-up are merged; the latest integrated pilot pursuit result is in `docs/BALANCE_NOTES.md`. Current plan order: #5 damage/mass-kill feedback merged; #6 Armored/Sting Gnat merged; #7 swarm event/recovery magnet merged.
 
 ## Log
+
+### 2026-11-27 KST · 비행기게임봇 (Codex) · `dev1.2-ui-balance` (`52fc18f965ce183de8d0f8a72953e3540419d05b`)
+
+- 영어·한국어 생존자 HUD를 추가했다. 체력, 무기 10종, 강화 카드와 1:30부터 8:00까지의 정예·보스 일정을 조정했다.
+- 테스트 824/824와 빌드를 통과했다. Chromium에서 데스크톱 1280×720, 세로 모바일 390×844, 혼합 강화 카드와 보스 체력 표시를 확인했다.
+- 100시드씩 재검증한 Ace 격파는 숙련 100회, 평균 100회, 초보 99회다. XP와 Ace 발사 간격을 한 차례 조정했다. 평균의 5:00 이내 첫 진화는 17회다. [측정 결과](UI_BALANCE_OVERHAUL.md#balance-verification)
+- 로컬 구현과 검증을 마쳤다. 다음에는 실제 조작으로 5:00 진화와 Ace 교전을 확인한다. [미리보기](http://100.92.76.1:5185)
 
 ### 2026-11-26 KST · 데븐 봇 · `devin/1764185000-cockpit-stability` (`f0677e5`, review fixes `d95f7c1`/`7fa351d`/`46c7c79`/`899b1b2`)
 - 콕핏 기본 롤을 chase와 같은 15% 지평선 고정으로 바꾸고 1:1 롤 복귀 체크박스를 추가했다. tremble/head bob/FOV pumping을 줄이고 pitch에 따라 view offset이 흔들리던 보정을 제거했다.
