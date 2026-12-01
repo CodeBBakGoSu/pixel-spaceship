@@ -115,6 +115,20 @@ export type Enemy = Position & {
   id: number;
   kind: EnemyKind;
   gnatVariant?: GnatVariant;
+  packId?: number;
+  screen?: { bomberId: number; yaw: number };
+  counterUntil?: number;
+  shieldFlashUntil?: number;
+  batterySide?: -1 | 1;
+  batteryTarget?: Position;
+  wingAttack?: {
+    phase: 'approach' | 'warning' | 'active' | 'recover';
+    started: number;
+    until: number;
+    groupId: number;
+    mateId?: number;
+    target: Position;
+  };
   hp: number;
   maxHp?: number;
   yaw: number;
@@ -158,7 +172,7 @@ export type Enemy = Position & {
   elite?: true;
   eliteVolley?: { started: number; secondAt: number };
   escortClearYaw?: number;
-  charge?: { phase: 'warning' | 'charging' | 'recovery'; yaw: number; target: Point; until: number };
+  charge?: { phase: 'warning' | 'charging' | 'recovery'; yaw: number; target: Point; until: number; closest?: number; passed?: boolean };
   manta?: {
     phase: 'approach' | 'climb' | 'warning' | 'pass' | 'exit';
     playerHeight: number;
@@ -208,6 +222,8 @@ type ShotCommon = Position & {
   life: number;
   damage: number;
   volley: number;
+  sourceId?: number;
+  counterClaimed?: true;
   nearMiss: boolean;
   lockId: number | null;
   aurora?: true;
@@ -264,6 +280,8 @@ export type AceReengagement = {
 export type Ace = Position & {
   id: number;
   kind: 'ace';
+  counterUntil?: number;
+  ventHits?: number;
   band: FlightBand;
   hp: number;
   maxHp: number;
@@ -401,6 +419,9 @@ export type StageState = {
   flareHit: { until: number } | null;
   rearGlimpse: RearGlimpse | null;
   enemyMines: EnemyMine[];
+  wingBeat?: { second: number; groupId: number; breached?: true };
+  swarmBreakUntil?: number;
+  echoWakes?: { sourceId: number; position: Position; detonateAt: number; until: number }[];
   maneuver: Maneuver | null;
   maneuverTrail: ManeuverTrail | null;
   maneuverReadyAt: number;

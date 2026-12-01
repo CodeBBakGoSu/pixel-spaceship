@@ -2,6 +2,8 @@ import type { Ace, Effect, Enemy, Flare, Ground, KillCredit, Point, Position, Re
   StageState } from './stage-types.ts';
 import { ACE } from './data/ace.ts';
 import { HANGAR } from './data/meta.ts';
+import { aceAreaContact, aceVentPosition, openWingCounter, VENT_RADIUS } from './wing-combat.ts';
+import { wingCue } from './hostile-events.ts';
 import { reportDamage } from './combat-feedback.ts';
 import { aegisBlocks } from './data/roster.ts';
 import { scaleClimb, scaleTravel } from './data/speed.ts';
@@ -112,20 +114,25 @@ export function hurtPlayer(state: StageState, source?: Position, events?: Combat
   events?.hit?.(damage, source?.x ?? p.x, source?.z ?? p.z, source?.alt ?? p.altitude, shot);
 }
 
-export function hurtEnemy(state: StageState, enemy: Enemy, damage: number, credit?: KillCredit, source?: Point): void {
+export function hurtEnemy(state: StageState, enemy: Enemy, damage: number, credit?: KillCredit, source?: Point, contact: Position = enemy): void {
   if (!enemy.hp || enemy.entry) return;
   if (source && aegisBlocks(enemy, source.x, source.z)) {
-    state.effects.push({ kind: 'hit', x: enemy.x, z: enemy.z, alt: enemy.alt, life: 0.16 });
+    if (state.run) {
+      enemy.shieldFlashUntil = state.tick + 12;
+      wingCue(state, 'shield', enemy, contact);
+    } else state.effects.push({ kind: 'hit', x: contact.x, z: contact.z, alt: contact.alt, life: 0.16 });
     return;
   }
   if (state.player.skim && enemy.kind === 'turret') damage *= SKIM.groundDamageScale;
+  if (state.tick < (enemy.counterUntil ?? 0)) damage = Math.round(damage * 1.5);
+  wingCue(state, 'hit', enemy, contact);
   const dealt = criticalDamage(state, damage);
   enemy.hp = Math.max(0, enemy.hp - dealt);
-  reportDamage(state, enemy.id, dealt, dealt > damage, enemy, credit?.weapon);
+  reportDamage(state, enemy.id, dealt, dealt > damage, contact, credit?.weapon);
   enemy.hitUntil = state.tick + 8;
   enemy.shotDown = enemy.hp === 0;
   if (state.run && enemy.shotDown && credit) enemy.killCredit = credit;
-  state.effects.push({ kind: 'hit', x: enemy.x, z: enemy.z, alt: enemy.alt, life: 0.16 });
+  state.effects.push({ kind: 'hit', x: contact.x, z: contact.z, alt: contact.alt, life: 0.16 });
 }
 
 type RearWeapon = Extract<KillCredit['weapon'], 'pods' | 'phoenix' | 'bomb-bay'>;
@@ -152,14 +159,19 @@ export function aceVulnerable(ace: Ace): boolean {
   return ace.hp > 0 && !ace.entry && (!ace.roll || ace.roll.elapsed >= ROLLS.barrel.iframeTicks);
 }
 
-export function hurtAce(state: StageState, ace: Ace, damage: number, weapon?: WeaponId): void {
+export function hurtAce(state: StageState, ace: Ace, damage: number, weapon?: WeaponId, contact: Position = ace): void {
   if (!aceVulnerable(ace)) return;
+  if (state.run && state.tick < (ace.counterUntil ?? 0) && distance3d(contact, aceVentPosition(ace)) <= VENT_RADIUS + 0.001) {
+    damage = Math.round(damage * 2.4);
+    ace.ventHits = (ace.ventHits ?? 0) + 1;
+  }
+  wingCue(state, 'hit', ace, contact);
   const dealt = criticalDamage(state, damage);
   ace.hp = Math.max(0, ace.hp - dealt);
-  reportDamage(state, ace.id, dealt, dealt > damage, ace, weapon);
+  reportDamage(state, ace.id, dealt, dealt > damage, contact, weapon);
   ace.hits++;
   ace.hitUntil = state.tick + 8;
-  state.effects.push({ kind: 'hit', x: ace.x, z: ace.z, alt: ace.alt, life: 0.16 });
+  state.effects.push({ kind: 'hit', x: contact.x, z: contact.z, alt: contact.alt, life: 0.16 });
 }
 
 export function projectileRoom(state: StageState, kind: WeaponId | 'hostile'): number {
@@ -173,17 +185,17 @@ export function projectileRoom(state: StageState, kind: WeaponId | 'hostile'): n
     Math.max(0, Math.min(PLAYER_SHOT_LIMIT - (state.shots.length - hostile), WEAPON_PROJECTILE_LIMITS[kind] - weapon));
 }
 
-export function fireHostile(state: StageState, source: Position & { kind?: HostileSourceKind; survivorShotDamage?: number },
-  speed: number, spread = 0, events?: CombatEvents): void {
+export function fireHostile(state: StageState, source: Position & { kind?: HostileSourceKind; survivorShotDamage?: number; id?: number },
+  speed: number, spread = 0, events?: CombatEvents, aim?: Position): void {
   if (!projectileRoom(state, 'hostile')) return;
   const p = state.player;
   // Spotters already commit their aim when they start the warning. Skimmers keep their low firing plane.
   const predictive = !!state.run && source.kind !== 'spotter';
   const aimedIn3d = predictive && source.kind !== 'skimmer';
   const boltSpeed = predictive ? speed * SURVIVOR_BOLT_SPEED_SCALE : speed;
-  let dx = p.x - source.x, dz = p.z - source.z;
-  let dy = aimedIn3d ? p.altitude - source.alt : 0;
-  if (predictive || source.kind === 'hound' || source.kind === 'harrier') {
+  let dx = (aim?.x ?? p.x) - source.x, dz = (aim?.z ?? p.z) - source.z;
+  let dy = aimedIn3d ? (aim?.alt ?? p.altitude) - source.alt : 0;
+  if (!aim && (predictive || source.kind === 'hound' || source.kind === 'harrier')) {
     const velocity = playerFlightVelocity(state);
     const vy = aimedIn3d ? velocity.alt : 0;
     const lead = interceptSeconds(dx, dz, dy, velocity.x, velocity.z, boltSpeed, vy);
@@ -200,7 +212,7 @@ export function fireHostile(state: StageState, source: Position & { kind?: Hosti
   const rawDamage = state.run ? source.survivorShotDamage
     ?? survivorPhaseDamage(SURVIVOR_ENEMY_STATS[source.kind ?? 'patrol'].shot, state.tick) : 2;
   const shot: Shot = {
-    x: source.x, z: source.z, alt: source.alt, kind: 'hostile',
+    x: source.x, z: source.z, alt: source.alt, kind: 'hostile', ...(state.run && source.id !== undefined ? { sourceId: source.id } : {}),
     vx: Math.sin(yaw) * horizontalSpeed, vz: Math.cos(yaw) * horizontalSpeed, ...(dy ? { vy: dy * speedPerMeter } : {}),
     damage: rawDamage, life: HOSTILE_BOLT_LIFE, volley: 0, nearMiss: false, lockId: null,
   };
@@ -233,6 +245,7 @@ export function fireAceSalvo(state: StageState, ace: Ace, kind: 'gun' | 'missile
       ...(shotPitch ? { vy: Math.sin(shotPitch) * speed } : {}),
       damage: state.run ? ACE.survivors.shotDamage : 2,
       life: guided ? ACE.missile.life : HOSTILE_BOLT_LIFE, volley: 0, nearMiss: false, lockId: null,
+      ...(state.run ? { sourceId: ace.id } : {}),
       hostileKind: guided ? 'ace-missile' : 'ace-gun',
     };
     state.shots.push(shot);
@@ -449,7 +462,10 @@ export function acquireAndFire(state: StageState): void {
   }
 
   const locked = !!state.lock?.ready;
+  const ventOpen = ace !== null && state.tick < (ace.counterUntil ?? 0);
   let twin: Aim | null = aceAligned ? ace : null;
+  if (aceAligned && ventOpen) twin = { ...ace, ...aceVentPosition(ace) };
+  let counterFocused = !!(ventOpen && aceAligned);
   let wrong: Aim | null = aceVisible && !aceAligned && canCueAltitude(p, ace.alt) ? ace : null;
   const forwardRange = WEAPONS.twin.tuning.range;
   let twinRange: number = twin ? aceRange : forwardRange, wrongRange: number = wrong ? aceRange : forwardRange;
@@ -478,10 +494,13 @@ export function acquireAndFire(state: StageState): void {
     const groundAa = isGroundAa(enemy);
     const twinIsGround = isGroundAa(twin);
     if (angle <= captureCone) {
-      if (sameBand && !locked && range <= (twinIsGround ? forwardRange : twinRange)) {
+      const counter = state.tick < (enemy.counterUntil ?? 0);
+      if (sameBand && !locked && (!counterFocused || counter)
+        && range <= (twinIsGround || counter && !counterFocused ? forwardRange : twinRange)) {
+        counterFocused = counter;
         twin = enemy;
         twinRange = range;
-      } else if (groundAa && !locked && hasTwin && range <= forwardRange && range <= twinRange && (!twin || twinIsGround)) {
+      } else if (groundAa && !locked && !counterFocused && hasTwin && range <= forwardRange && range <= twinRange && (!twin || twinIsGround)) {
         twin = enemy;
         twinRange = range;
       } else if (!state.run && !sameBand && range < wrongRange && canCueAltitude(p, enemy.alt)
@@ -588,7 +607,7 @@ function blast(state: StageState, bomb: RearBomb): void {
   }
   const ace = activeAce(state);
   if (ace && inside(ace)) {
-    hurtAce(state, ace, damage, bomb.weapon ?? 'bomb-bay');
+    hurtAce(state, ace, damage, bomb.weapon ?? 'bomb-bay', aceAreaContact(state, ace, inside));
   }
 }
 
@@ -792,7 +811,7 @@ export function advanceRearBombs(state: StageState, ground: Ground): void {
     const ace = activeAce(state);
     if (ace && aceVulnerable(ace) && !fx.hits.includes(ace.id) && within(ace)) {
       fx.hits.push(ace.id);
-      hurtAce(state, ace, fx.damage, 'bomb-bay');
+      hurtAce(state, ace, fx.damage, 'bomb-bay', aceAreaContact(state, ace, within));
     }
   }
   if (!state.rearBombs.length) return;
@@ -904,7 +923,18 @@ function enemyImpactTime(state: StageState, origin: Position, dx: number, dz: nu
   if (target.sortieBoss) {
     return impactTime3d(origin, dx, dz, dy, target, SORTIE_BOSS_HIT_RADIUS);
   }
-  return altitudeImpactTime(state, origin, dx, dz, dy, target, HIT_RADIUS, window);
+  const radius = state.run && target.kind === 'aegis' && aegisBlocks(target, origin.x, origin.z) ? 9 : HIT_RADIUS;
+  return altitudeImpactTime(state, origin, dx, dz, dy, target, radius, window);
+}
+
+function impactPoint(shot: Position, dx: number, dz: number, dy: number, fraction: number): Position {
+  return { x: shot.x + dx * fraction, z: shot.z + dz * fraction, alt: shot.alt + dy * fraction };
+}
+
+function aceImpactTime(state: StageState, shot: Position, dx: number, dz: number, dy: number, ace: Ace, window: number): number {
+  const hull = altitudeImpactTime(state, shot, dx, dz, dy, ace, ACE.hitRadius, window);
+  if (state.tick >= (ace.counterUntil ?? 0)) return hull;
+  return Math.min(hull, impactTime3d(shot, dx, dz, dy, aceVentPosition(ace), VENT_RADIUS));
 }
 
 export function groundImpact(origin: Position, dx: number, dz: number, ground: Ground, dy = 0): number {
@@ -947,12 +977,13 @@ function advanceStrafe(state: StageState, shot: Extract<Shot, { kind: 'strafe' }
         hit = enemy;
       }
     }
-    if (ace && aceVulnerable(ace) && (state.run || strafeBandMatches(ace, shot.targetBand, targetAltitude, bandWindow))
-      && altitudeImpactTime(state, shot, dx, dz, dy, ace, ACE.hitRadius, window) < first) {
-      hurtAce(state, ace, shot.damage, 'twin');
+    const bossTime = ace && aceVulnerable(ace) && (state.run || strafeBandMatches(ace, shot.targetBand, targetAltitude, bandWindow))
+      ? aceImpactTime(state, shot, dx, dz, dy, ace, window) : Infinity;
+    if (ace && bossTime < first) {
+      hurtAce(state, ace, shot.damage, 'twin', impactPoint(shot, dx, dz, dy, bossTime));
       shot.life = 0;
     } else if (hit) {
-      hurtEnemy(state, hit, shot.damage, { weapon: 'twin' }, shot);
+      hurtEnemy(state, hit, shot.damage, { weapon: 'twin' }, shot, impactPoint(shot, dx, dz, dy, first));
       shot.life = 0;
     }
   }
@@ -991,19 +1022,21 @@ function advancePiercingShot(
         first = time;
       }
     }
-    if (ace && aceInBand && aceVulnerable(ace) && !bolt.hits.includes(ace.id)
-      && altitudeImpactTime(state, shot, dx, dz, dy, ace, ACE.hitRadius, window) < first) {
+    const bossTime = ace && aceInBand && aceVulnerable(ace) && !bolt.hits.includes(ace.id)
+      ? aceImpactTime(state, shot, dx, dz, dy, ace, window) : Infinity;
+    if (ace && bossTime < first) {
       bolt.hits.push(ace.id);
       bolt.remaining--;
-      hurtAce(state, ace, shot.damage, 'weapon' in shot ? shot.weapon : 'twin');
+      hurtAce(state, ace, shot.damage, 'weapon' in shot ? shot.weapon : 'twin', impactPoint(shot, dx, dz, dy, bossTime));
       hit = true;
       continue;
     }
     if (!target) break;
     hit = true;
     bolt.hits.push(target.id);
-    bolt.remaining--;
-    hurtEnemy(state, target, shot.damage * (pass?.pursuers.includes(target.id) ? 2 : 1), friendlyShotCredit(state, target, shot), shot);
+    if (state.run && aegisBlocks(target, shot.x, shot.z)) bolt.remaining = 0;
+    else bolt.remaining--;
+    hurtEnemy(state, target, shot.damage * (pass?.pursuers.includes(target.id) ? 2 : 1), friendlyShotCredit(state, target, shot), shot, impactPoint(shot, dx, dz, dy, first));
     if (target.shotDown && pass) {
       target.reversalKill = true;
       pass.kills++;
@@ -1055,20 +1088,21 @@ function aegisInterceptTime(state: StageState, shot: Position, dx: number, dz: n
 }
 
 function reportGraze(state: StageState, shot: Shot, player: Position, dx: number, dy: number, dz: number,
-  terrain: number, graze: NonNullable<CombatEvents['graze']>): void {
-  if (grazedShots.has(shot)) return;
+  terrain: number, graze?: CombatEvents['graze']): boolean {
+  if (grazedShots.has(shot) || shot.counterClaimed) return false;
   const vertical = shot.alt - player.alt;
   const travelY = state.run ? dy : 0;
   const rangeSq = dx * dx + dz * dz + travelY * travelY;
-  if (!rangeSq) return;
+  if (!rangeSq) return false;
   const x = shot.x - player.x, z = shot.z - player.z;
   const closest = Math.max(0, -(x * dx + z * dz + vertical * travelY) / rangeSq);
   // Wait for the closest point rather than firing when a head-on bullet enters the outer radius.
   const verticalAtClosest = state.run ? vertical + travelY * closest : 0;
   if (closest > 1 || closest >= terrain
-    || (x + dx * closest) ** 2 + (z + dz * closest) ** 2 + verticalAtClosest ** 2 > HOSTILE_GRAZE_RADIUS ** 2) return;
+    || (x + dx * closest) ** 2 + (z + dz * closest) ** 2 + verticalAtClosest ** 2 > HOSTILE_GRAZE_RADIUS ** 2) return false;
   grazedShots.add(shot);
-  graze(shot, shot.x + dx * closest, shot.z + dz * closest, state.run ? shot.alt + dy * closest : shot.alt);
+  graze?.(shot, shot.x + dx * closest, shot.z + dz * closest, state.run ? shot.alt + dy * closest : shot.alt);
+  return true;
 }
 
 export function advanceShots(state: StageState, ground: Ground, events?: CombatEvents): void {
@@ -1128,6 +1162,10 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
             events?.pickupDropped?.({ pickupId: pickup.id, kind: 'salvage', position: { x, z, alt: shot.alt },
               tick: state.tick, sourceEventId: shot.volley });
             events?.parry?.(shot, x, z, shot.alt);
+            if (shot.sourceId !== undefined) {
+              const source = state.boss?.id === shot.sourceId ? state.boss : state.enemies.find(e => e.id === shot.sourceId);
+              if (source) openWingCounter(state, source, source.kind === 'ace' ? 165 : 100, events);
+            }
           } else {
             // Use a point back along the trajectory even when the previous pose is already inside the hit radius.
             const travel = 12;
@@ -1136,8 +1174,12 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
           }
           shot.life = 0;
           stopped = playerHit;
-        } else if (dangerous && events?.graze) {
-          reportGraze(state, shot, player, dx, dy, dz, terrain, events.graze);
+        } else if (dangerous && (events?.graze || shot.sourceId !== undefined)) {
+          if (reportGraze(state, shot, player, dx, dy, dz, terrain, events?.graze) && shot.sourceId !== undefined) {
+            shot.counterClaimed = true;
+            const source = state.boss?.id === shot.sourceId ? state.boss : state.enemies.find(e => e.id === shot.sourceId);
+            if (source) openWingCounter(state, source, source.kind === 'ace' ? 165 : 100, events);
+          }
         }
       }
       if (events?.impact && (stopped < Infinity || shot.life <= STEP)) {
@@ -1170,9 +1212,10 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
       }
       const ace = activeAce(state);
       if (ace && aceVulnerable(ace)) {
-        const time = altitudeImpactTime(state, shot, dx, dz, dy, ace, ACE.hitRadius, contactWindow(ace));
+        const time = aceImpactTime(state, shot, dx, dz, dy, ace, contactWindow(ace));
         if (time < first) {
           bossHit = true;
+          first = time;
         } else if (time === Infinity) {
           const bypass = impactTime(shot, dx, dz, ace, ACE.hitRadius);
           if (bypass < miss) {
@@ -1182,11 +1225,11 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
         }
       }
       if (bossHit && ace) {
-        hurtAce(state, ace, shot.damage, 'weapon' in shot ? shot.weapon : 'twin');
+        hurtAce(state, ace, shot.damage, 'weapon' in shot ? shot.weapon : 'twin', impactPoint(shot, dx, dz, dy, first));
         shot.life = 0;
         resolved.add(shot.volley);
       } else if (enemyHit) {
-        hurtEnemy(state, enemyHit, shot.damage, friendlyShotCredit(state, enemyHit, shot), shot);
+        hurtEnemy(state, enemyHit, shot.damage, friendlyShotCredit(state, enemyHit, shot), shot, impactPoint(shot, dx, dz, dy, first));
         shot.life = 0;
         resolved.add(shot.volley);
       } else if (miss < terrain && !shot.nearMiss && !misses.has(shot.volley)) {

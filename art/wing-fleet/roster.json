@@ -1,0 +1,239 @@
+{
+  "twin-chaser": {
+    "prompt": "Orange ram fighter with two very long sharp copper nose prongs, an unmistakable open air gap all the way to the aft cockpit, dark swept stub wings and high outer tail fins. Two isolated amber lamps at the forward tips.",
+    "resolution": 17,
+    "span": 20,
+    "palette": [
+      "342b39",
+      "bd5341",
+      "f6a653",
+      "a9dce8",
+      "ebd3b0"
+    ],
+    "turns": 1
+  },
+  "aegis": {
+    "prompt": "Short wide shield aircraft, single thick curved cobalt armor plate on the entire FRONT/nose, exposed dark narrow waist, two copper vents on the unarmored trailing sides and rear. Deep armored brow; cyan strip across the frontal glacis.",
+    "resolution": 16,
+    "span": 22,
+    "palette": [
+      "293647",
+      "4f7498",
+      "568fb7",
+      "9ee1df",
+      "c78656"
+    ],
+    "turns": 2
+  },
+  "bomber": {
+    "prompt": "Large lumbering olive gunship with a short thick stepped hull and very broad wings carrying TWO distinct protruding forward-facing cylindrical gun batteries, one on each side; dark air gaps around each nacelle. Gun muzzles dark magenta, pale cockpit, angular tail.",
+    "resolution": 17,
+    "span": 35,
+    "palette": [
+      "353943",
+      "829151",
+      "aab17a",
+      "b05b7a",
+      "e5e2be"
+    ],
+    "turns": 1
+  },
+  "electrode": {
+    "prompt": "Teal twin-pylon aircraft: tall upright lime-tipped electrode masts on both wingtips rise high above a wide straight low connecting crossbar, central slim graphite cockpit. Pylons solid with dark insulator bands, deep air gaps, readable tuning-fork front view.",
+    "resolution": 17,
+    "span": 22,
+    "palette": [
+      "253846",
+      "46787d",
+      "61a4a3",
+      "b2db73",
+      "e0fba7"
+    ],
+    "turns": 1
+  },
+  "afterimage": {
+    "prompt": "Violet crescent aircraft, sharp outer wing vanes sweeping far behind pilot, broad unbroken leading crescent, deep central notch between long trailing tips. Pink illuminated exhaust cuts on trailing vanes, cool pale cockpit, indigo underbelly.",
+    "resolution": 17,
+    "span": 22,
+    "palette": [
+      "382b4b",
+      "6e5a91",
+      "9578b9",
+      "e699cc",
+      "b3dbea"
+    ],
+    "turns": 1
+  },
+  "ace": {
+    "prompt": "Elite crimson racing interceptor, very broad swept falcon wings with a single ivory chevron, twin dark tailpipes and a brightly exposed amber rectangular heat vent on dorsal aft fuselage between tailplanes. Aggressive fictional rival ace silhouette.",
+    "resolution": 29,
+    "span": 34,
+    "palette": [
+      "392332",
+      "943643",
+      "da5260",
+      "ebd0ae",
+      "77b5bd",
+      "eba35d"
+    ],
+    "turns": 3
+  },
+  "gnat": {
+    "prompt": "Tiny disposable triangular dart drone, three sharp points, unusually wide paper dart wings, small orange central dorsal ridge and two separated tail stubs. Single simple low-detail mesh with sparse charcoal details, recognizable in swarms.",
+    "resolution": 7,
+    "span": 8.6,
+    "palette": [
+      "513d49",
+      "b2796e",
+      "e7b09b",
+      "ecd2b5"
+    ],
+    "turns": 0
+  },
+  "patrol": {
+    "prompt": "Compact rust-red patrol drone with clipped straight wings, central ivory armor wedge, symmetrical rear stabilizers, squat easy-to-read silhouette.",
+    "resolution": 12,
+    "span": 18,
+    "palette": [
+      "4c3844",
+      "985655",
+      "d08875",
+      "f0d9b9",
+      "83babc"
+    ],
+    "turns": 1
+  },
+  "interceptor": {
+    "prompt": "Fast graphite interceptor, long wedge nose and sharply backswept scarlet wings, diamond cyan cockpit, shallow notched tail.",
+    "resolution": 13,
+    "span": 19,
+    "palette": [
+      "39434e",
+      "a04c55",
+      "d8736b",
+      "d7d0c5",
+      "84cbd6"
+    ],
+    "turns": 1
+  },
+  "skimmer": {
+    "prompt": "Wide low-altitude orange ground-skimming aircraft, flat lifting body and two amber runner skids, blue chin intake.",
+    "resolution": 12,
+    "span": 15,
+    "palette": [
+      "302521",
+      "c58c39",
+      "eac064",
+      "6cc4bb"
+    ],
+    "turns": 1
+  },
+  "spotter": {
+    "prompt": "High observation aircraft, pale-violet rectangular hollow wing frame and a bright golden forward sensor dish. Obvious hollow center and broad planform.",
+    "resolution": 14,
+    "span": 21,
+    "palette": [
+      "392c4c",
+      "906bb5",
+      "c9a8df",
+      "e4bc72"
+    ],
+    "turns": 1
+  },
+  "hound": {
+    "prompt": "Compact copper pursuit aircraft, thin single tapered nose, swept shoulders, single oversized central exhaust, ochre dorsal ridge.",
+    "resolution": 12,
+    "span": 15,
+    "palette": [
+      "34363d",
+      "b75c35",
+      "e38d55",
+      "b1d9db"
+    ],
+    "turns": 2
+  },
+  "flanker": {
+    "prompt": "Slim steel-blue flanking aircraft with two long straight wingtip outriggers and narrow body, cyan cabin, deep slots between hull and tips.",
+    "resolution": 13,
+    "span": 17,
+    "palette": [
+      "496579",
+      "668aa1",
+      "dfb36c",
+      "9ed6d9"
+    ],
+    "turns": 1
+  },
+  "crosswing": {
+    "prompt": "Compact cyan X-wing skirmisher with four wing struts around an open diamond silhouette, paired amber engines.",
+    "resolution": 12,
+    "span": 18,
+    "palette": [
+      "304955",
+      "529cb1",
+      "d9af79",
+      "b5edef"
+    ],
+    "turns": 1
+  },
+  "harrier": {
+    "prompt": "Pale ivory harassing pursuit aircraft, pinched fuselage, forward canards and violet V stripe, narrow tail.",
+    "resolution": 13,
+    "span": 18,
+    "palette": [
+      "48465e",
+      "b9becb",
+      "9682c6",
+      "c8d8e5"
+    ],
+    "turns": 2
+  },
+  "diver": {
+    "prompt": "Gold-edged navy diving delta with a broad arrow planform, square wingtips and a distinct gold central dorsal blade.",
+    "resolution": 13,
+    "span": 18,
+    "palette": [
+      "313e53",
+      "5a7794",
+      "d6a758",
+      "b2d9ed"
+    ],
+    "turns": 1
+  },
+  "manta": {
+    "prompt": "Broad midnight-blue manta-wing diving aircraft, flattened triangular flying wing, gold tail heat sinks, small icy canopy centered above a dark belly.",
+    "resolution": 16,
+    "span": 28,
+    "palette": [
+      "30344b",
+      "7983a8",
+      "e0b25f",
+      "d3e3e9"
+    ],
+    "turns": 1
+  },
+  "mender": {
+    "prompt": "Small green rescue drone, oval U-shaped open airframe, prominent pale-green repair emitter in the open throat, two aft stabilizers.",
+    "resolution": 13,
+    "span": 16,
+    "palette": [
+      "384f4d",
+      "599c83",
+      "acd79f",
+      "e4c681"
+    ],
+    "turns": 1
+  },
+  "turret": {
+    "prompt": "Fixed low swivel anti-air pod with a heavy slate stepped plinth and twin long lime-tipped barrels angled slightly up, no aircraft wings or base display stand.",
+    "resolution": 10,
+    "span": 16,
+    "palette": [
+      "384543",
+      "889a94",
+      "b5cc72",
+      "dce1aa"
+    ],
+    "turns": 1
+  }
+}

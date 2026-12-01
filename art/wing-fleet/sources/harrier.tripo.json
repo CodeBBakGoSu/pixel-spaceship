@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315f-b6f4-7b56-8bc7-a8c0f6727817",
+  "model_id": "01a23160-2401-7e4b-8cea-5be82dac97f2",
+  "completed": "2026-12-01T11:31:53.985Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-harrier",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Pale ivory harassing pursuit aircraft, pinched fuselage, forward canards and violet V stripe, narrow tail. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

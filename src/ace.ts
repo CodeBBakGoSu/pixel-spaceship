@@ -1,3 +1,4 @@
+import { openWingCounter } from './wing-combat.ts';
 import { ACE, ACE_PHASES } from './data/ace.ts';
 import { WEAPONS } from './data/items.ts';
 import { adjacentBand, bandAltitude, bandDistance, fixedBand, playerBand, SKIM, SKIM_BAND, type FlightBand } from './bands.ts';
@@ -439,7 +440,12 @@ function updateTell(state: StageState, ace: Ace, events?: CombatEvents,
         const target = tell.course ? aceIntercept(ace, tell.kind, tell.course, (tick - tell.course.tick) * STEP) : tell;
         fireAceSalvo(state, ace, tell.kind, target, tuning[tell.kind], events);
         ace.attackAt = Math.max(tell.until, tick) + fireTicks;
-      } else ace.attackAt = tell.until + fireTicks;
+      } else {
+        ace.attackAt = tell.until + fireTicks;
+        const trackedAlt = tell.course ? tell.course.position.alt + tell.course.velocity.alt * (tick - tell.course.tick) * STEP : tell.alt;
+        if (state.run && (Math.abs(p.altitude - trackedAlt) > ACE.attack.bandWindow
+          || state.roll?.elapsed === 0 || state.maneuverTrail?.startTick === tick)) openWingCounter(state, ace, 165, events);
+      }
     }
     return;
   }

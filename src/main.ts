@@ -67,6 +67,8 @@ import { shouldShowSwarmNotice } from './hud-notices.ts';
 import { initialCockpitHorizonLock, initialScreenShake, normalizeScreenShake,
   saveCockpitHorizonLock, saveScreenShake } from './motion-settings.ts';
 import { stageRenderTick } from './render-cadence.ts';
+import { selectWingFocus, type WingFocus } from './wing-focus.ts';
+import { WingFocusDisplay } from './wing-focus-display.ts';
 import { SurvivorHud } from './survivor-hud.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -107,6 +109,11 @@ const flightMessage = $('#flight-message');
 const maneuverCue = $('#maneuver-cue');
 const reversalCue = $('#reversal-cue');
 const numericHud = new NumericHud(root);
+const wingDisplay = new WingFocusDisplay($('#wing-focus'), $('#wing-bracket'), [
+  $('.combat-feedback-line'), $('#help'), $('#radio'), flightMessage,
+]);
+const projectedWing = { x: 0, y: 0, depth: 0 };
+let wingFocus: WingFocus | null = null;
 const survivorHud = new SurvivorHud($('#survivor-hud'));
 // --- S7e lane ---
 const aceHud = $('#boss-hud'), aceBar = $('#boss-health'), aceMeter = $('#ace-meter');
@@ -193,7 +200,7 @@ damageOption.addEventListener('change', () => {
 });
 observeDamage(state, (id, damage, critical, target, weapon) => {
   if (effectsEnabled) {
-    impactBatch.hit(frameNow, damage, critical);
+    if (!state.run) impactBatch.hit(frameNow, damage, critical);
     if (weapon) scene?.recordWeaponHit(weapon, target, state.tick,
       { x: state.player.x, z: state.player.z, alt: state.player.altitude });
   }
@@ -295,6 +302,10 @@ const aceVisualEvents: CombatEvents = { aceTellFired(tell) {
   aceFireCue = tell;
 } };
 const combatEvents: CombatEvents | undefined = effectsEnabled ? {
+  wingCue(cue) {
+    scene?.wingCombatCue(cue);
+    audio.wing?.cue(cue, state, maneuverViewYaw(state));
+  },
   muzzle(shot, shape, x, z, alt) {
     const age = primingBullets ? query.has('shape') ? 3 : 10 : 0;
     scene?.hostileMuzzle(shot, shape, x, z, alt, state.tick - age);
@@ -324,6 +335,7 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
   // --- S7e lane ---
   tell(kind, x, z) {
     if (kind === 'ace-down') audio.play('explosion');
+    if (state.run) return; // The survivor HUD selects one positional warning per formation.
     const aceTell = state.boss?.tell;
     const aceAttack = (kind === 'gun' || kind === 'missile') && aceTell?.kind === kind
       && aceTell.since === state.tick && state.boss?.x === x && state.boss?.z === z;
@@ -332,11 +344,15 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
     }
   },
   aceTellFired: aceVisualEvents.aceTellFired,
-  destroyed(kind, elite, id, position, tick, formationId, armored) {
-    if (kind === 'gnat') impactBatch.destroyedGnat(frameNow);
-    audio.play('explosion', kind === 'gnat' ? 0.25 : elite ? 1 : 0.66);
+  destroyed(kind, elite, id, position, tick, formationId, armored, yaw) {
+    if (!state.run) {
+      if (kind === 'gnat') impactBatch.destroyedGnat(frameNow);
+      audio.play('explosion', kind === 'gnat' ? 0.25 : elite ? 1 : 0.66);
+    }
     if (id !== undefined && position && tick !== undefined) {
-      scene?.recordEnemyDefeat({ id, tick, position, formationId, armored });
+      const heavy = !!armored || kind === 'bomber' || elite;
+      if (state.run) audio.wing?.defeat(id, position, tick, formationId, heavy, state, maneuverViewYaw(state));
+      scene?.recordEnemyDefeat({ id, tick, position, formationId, armored: heavy, kind, yaw });
     }
   },
   pickupDropped(event) { scene?.recordPickupVfx({ ...event, type: 'pickupDropped' }); },
@@ -523,6 +539,7 @@ function setRect(name: string, box: Rect): void {
 }
 
 function layoutFlight(): void {
+  wingDisplay.layoutChanged();
   layoutView = state.view;
   const survivors = !!state.run;
   root.classList.toggle('survivor-mode', survivors);
@@ -817,12 +834,7 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
   }
   const warning = state.enemies.find(enemy => enemy.maneuver?.phase === 'warning'
     && Math.hypot(p.x - enemy.x, p.z - enemy.z) < 125);
-  const diveTargets = state.enemies
-    .filter(enemy => Math.hypot(p.x - enemy.x, p.z - enemy.z) < 125)
-    .sort((a, b) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(p.x - b.x, p.z - b.z))
-    .map(enemy => diveWarningTarget(enemy, BANDS))
-    .filter(target => target !== null);
-  const rosterWarning = rosterThreatMessage(state, RADAR_RANGE);
+  const rosterWarning = wingFocus ? null : rosterThreatMessage(state, RADAR_RANGE);
   const mine = !top && state.enemyMines.some(mine => Math.hypot(p.x - mine.x, p.z - mine.z) < 46);
   let message: MessageKey | null = null;
   let threat = '';
@@ -830,7 +842,7 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
   else if (warnings.terrain === 'pullUp') message = 'cockpit.pullUp';
   else if (rosterWarning) message = rosterWarning;
   else if (miss?.kind === 'miss') message = top ? 'hud.checkAlt' : miss.delta > 0 ? 'hud.shotLow' : 'hud.shotHigh';
-  else if (warning?.maneuver) {
+  else if (!wingFocus && warning?.maneuver) {
     const down = warning.maneuver.band < warning.band;
     if (isNewEnemyKind(warning.kind)) {
       threat = t(`enemy.${warning.kind}`);
@@ -844,8 +856,13 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
   touchThreatCue.hidden = true;
   const threatCue = touchThreatCuePlacement({ aegis: aegisCueSlot, threat: touchThreatCueSlot, solo: soloThreatCueSlot },
     !aegisVolumeCue.hidden);
-  if (diveTargets.length && touch && phone && scene && threatCue.slot
+  if (!wingFocus && touch && phone && scene && threatCue.slot
     && state.phase === 'playing' && !state.paused) {
+    const diveTargets = state.enemies
+      .filter(enemy => Math.hypot(p.x - enemy.x, p.z - enemy.z) < 125)
+      .sort((a, b) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(p.x - b.x, p.z - b.z))
+      .map(enemy => diveWarningTarget(enemy, BANDS))
+      .filter(target => target !== null);
     const projectedTarget = { x: 0, y: 0, depth: 0 }, projectedPlayer = { x: 0, y: 0, depth: 0 };
     scene.projectContact({ x: p.x, z: p.z, alt: p.altitude }, projectedPlayer);
     const occlusion = touchControlOcclusionRect(phone, { width: innerWidth, height: innerHeight });
@@ -870,7 +887,7 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
   const cue = $('#scene-cue');
   cue.hidden = true;
   const priority = readout.priority;
-  const contact = !message && !state.maneuver && state.view === 'chase'
+  const contact = !wingFocus && !message && !state.maneuver && state.view === 'chase'
     ? priority && priority.ahead > 4 ? priority : readout.salvage : null;
   if (contact) {
     const delta = contact.alt - p.altitude;
@@ -1458,6 +1475,7 @@ function advance(tickTime: number): void {
   }
   if (launching && state.phase === 'playing' && previousPhase !== 'playing') {
     impactBatch.clear();
+    audio.wing?.reset();
     if (checkpointData) writeCheckpointData(null);
     gearNotice = null;
     feedback.reset();
@@ -1502,6 +1520,23 @@ function advance(tickTime: number): void {
   }
 }
 
+function updateWingDisplay(yaw: number): void {
+  if (wingFocus && scene) {
+    const point = wingFocus.point;
+    scene.projectContact(state.view === 'overhead' ? { ...point, alt: OVERHEAD_EFFECT_PLANE_ALTITUDE } : point, projectedWing);
+  }
+  const top = hud.objective.y + hud.objective.height + 5;
+  const field = cockpit?.aiming ?? phone?.playfield ?? {
+    x: safe.left + 8, y: top, width: innerWidth - safe.left - safe.right - 16,
+    height: (hud.survivor?.combat.y ?? innerHeight) - top - 5,
+  };
+  const obstacles = [hud.radar, hud.alt];
+  if (hud.survivor) obstacles.push(hud.survivor.bill);
+  const mirror = scene?.cockpitMirror ?? scene?.rearView;
+  if (mirror) obstacles.push(mirror);
+  wingDisplay.draw(wingFocus, state, yaw, projectedWing, field, obstacles, t);
+}
+
 function updateRearBombMarker(): void {
   const field = phone?.playfield;
   const offscreen = state.view === 'chase' && state.rearBombs.some(bomb => {
@@ -1517,8 +1552,8 @@ function updateRearDangerCue(readout: RadarReadout, reversalReady: boolean): voi
   const running = state.phase === 'playing' && !state.paused;
   if (!running || state.view !== 'cockpit') mirrorThreat.clear();
   const threat = running && state.view === 'cockpit' ? mirrorThreat.update(state) : null;
-  const neutral = state.view === 'chase' && readout.rearMarks.length > 0;
-  rearDangerCue.hidden = !running || (!danger && !pursuit && !neutral && !threat);
+  const neutral = !state.run && state.view === 'chase' && readout.rearMarks.length > 0;
+  rearDangerCue.hidden = !running || (!!state.run && (!!wingFocus || (!danger && !pursuit))) || (!danger && !pursuit && !neutral && !threat);
   if (rearDangerCue.hidden) return;
 
   const mirror = scene?.cockpitMirror;
@@ -1594,6 +1629,9 @@ function render(now: number): boolean {
     return false;
   }
   const audioActive = graphics.canAdvance && effectsEnabled && !document.hidden && !guide && state.phase === 'playing' && !state.paused;
+  wingFocus = scene && !guide && !rosterSheet ? selectWingFocus(state, wingFocus?.group) : null;
+  audio.updateWingFocus(state, audioActive ? wingFocus : null, yaw);
+  updateWingDisplay(yaw);
   if (scene) audio.updateFlight(state, scene.speedFeel.boost, scene.speedFeel.clearance, scene.cloudPass, audioActive);
   updateAceLockAndRebaseFlightClock(audioActive);
   updateHud(readout);
@@ -1608,7 +1646,7 @@ function render(now: number): boolean {
   const clearance = p.altitude - Math.max(ground(p.x, p.z), ground(p.x + Math.sin(p.yaw) * lookahead, p.z + Math.cos(p.yaw) * lookahead));
   let cautions = 0;
   if (audioActive) {
-    if (rearDanger) cautions |= 1;
+    if (rearDanger && !wingFocus) cautions |= 1;
     if (hudHullTone(state) !== 'normal') cautions |= 2;
     if (cockpit) {
       const warnings = cockpitWarnings(state, clearance, motion.climb, audioCockpitWarnings);
@@ -1689,6 +1727,8 @@ Object.defineProperty(window, '__game', { get: () => Object.freeze({
     kind: shot.reversal ? 'reversal' : shot.kind, x: shot.x, z: shot.z, alt: shot.alt, vx: shot.vx, vz: shot.vz,
     vy: shot.kind === 'strafe' ? shot.vy : 0,
   })),
+  wingFocus: wingFocus && { actorId: wingFocus.actorId, group: wingFocus.group, role: wingFocus.role,
+    phase: wingFocus.phase, action: wingFocus.action, until: wingFocus.until },
   enemyContacts: state.enemies.map(({ id, kind, gnatVariant, x, z, alt, hp, burnUntil, flyby }) => (
     { id, kind, gnatVariant, x, z, alt, hp, burnUntil, flyby: flyby?.phase ?? null, flybySide: flyby?.side }
   )),

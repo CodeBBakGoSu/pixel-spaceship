@@ -47,7 +47,7 @@ function context() {
     beginPath() { path = []; operations.push({ type: 'beginPath' }); mark(); },
     moveTo(...args) { path.push(['moveTo', ...args]); mark(); },
     lineTo(...args) { path.push(['lineTo', ...args]); mark(); },
-    stroke() { operations.push({ type: 'stroke', composite: this.globalCompositeOperation, path: [...path] }); mark(); },
+    stroke() { operations.push({ type: 'stroke', color: this.strokeStyle, composite: this.globalCompositeOperation, path: [...path] }); mark(); },
     fillRect(...args) { fillRects.push(args); operations.push({ type: 'fillRect', composite: this.globalCompositeOperation, args }); mark(); },
     fill() { operations.push({ type: 'fill', composite: this.globalCompositeOperation, path: [...path] }); mark(); },
     closePath() { path.push(['closePath']); mark(); },
@@ -98,17 +98,29 @@ test('hit effects project the exact continuous-world anchor at the renderer boun
   assert.deepEqual(projected[0], target);
 });
 
-test('three authoritative formation defeats become one bounded D03 at all three positions', () => {
+function defeatRings(vfx, tick, project = point => ({ x: point.x, y: point.z }), reduced = false) {
+  const rendered = context();
+  vfx.draw(rendered, state(tick), project, () => 0, null, reduced);
+  return rendered.operations.filter(op => op.type === 'stroke' && op.path[0]?.[0] === 'arc')
+    .map(op => [op.color, op.path[0][1], op.path[0][2]]);
+}
+
+test('simultaneous kills show all three actual defeat rings on that tick in one slot', () => {
   const vfx = new SortieVfx(TICKS_PER_SECOND);
-  const positions = [{ x: 10, z: 20, alt: 30 }, { x: 40, z: 50, alt: 60 }, { x: 70, z: 80, alt: 90 }];
-  positions.forEach((position, index) => vfx.enemyDefeated({ id: index + 1, tick: 2, position, formationId: 41 }));
+  const position = { x: 0, z: 0, alt: 5 };
+  for (let id = 1; id <= 3; id++) {
+    Object.assign(position, { x: id * 10, z: id * 20 });
+    const event = { id, tick: 2, position, formationId: 41 };
+    vfx.enemyDefeated(event);
+    vfx.enemyDefeated(event);
+  }
   assert.equal(vfx.activeCount, 1);
-  const projected = [];
-  vfx.draw(context(), state(2), point => {
-    projected.push({ ...point });
-    return { x: point.x, y: point.z };
-  }, () => 0, null);
-  for (const position of positions) assert.ok(projected.some(point => JSON.stringify(point) === JSON.stringify(position)));
+  assert.deepEqual(defeatRings(vfx, 2), [
+    ['#c6b6a2', 10, 20], ['#ffe5a5', 20, 40], ['#ffe5a5', 30, 60],
+  ]);
+  vfx.enemyDefeated({ id: 4, tick: 3, position: { x: 40, z: 80, alt: 1 }, formationId: 41 });
+  assert.equal(vfx.activeCount, 2);
+  assert.deepEqual(defeatRings(vfx, 3).at(-1), ['#c6b6a2', 40, 80]);
 });
 
 test('bomber leaders and both escorts report the same formation ID to defeat observers', () => {
@@ -125,29 +137,43 @@ test('bomber leaders and both escorts report the same formation ID to defeat obs
   assert.deepEqual(defeats.map(event => event[5]), [bomber.id, bomber.id, bomber.id]);
 });
 
-test('formation defeats group across render frames and flush only after the tick window expires', () => {
-  const vfx = new SortieVfx(TICKS_PER_SECOND), positions = [
-    { x: 10, z: 20, alt: 30 }, { x: 40, z: 50, alt: 60 }, { x: 70, z: 80, alt: 90 },
-  ];
-  vfx.enemyDefeated({ id: 1, tick: 10, position: positions[0], formationId: 81 });
-  vfx.draw(context(), state(10), point => ({ x: point.x, y: point.z }), () => 0, null);
-  assert.equal(vfx.activeCount, 0);
-  vfx.enemyDefeated({ id: 2, tick: 12, position: positions[1], formationId: 81 });
-  vfx.draw(context(), state(12), point => ({ x: point.x, y: point.z }), () => 0, null);
-  assert.equal(vfx.activeCount, 0);
-  vfx.enemyDefeated({ id: 3, tick: 16, position: positions[2], formationId: 81 });
-  const projected = [];
-  vfx.draw(context(), state(16), point => {
-    projected.push({ ...point });
-    return { x: point.x, y: point.z };
-  }, () => 0, null);
+test('each adjacent kill at the half-second boundary flashes immediately at its own position', () => {
+  const vfx = new SortieVfx(TICKS_PER_SECOND);
+  const positions = [{ x: 10, z: 20, alt: 30 }, { x: 40, z: 50, alt: 60 }, { x: 70, z: 80, alt: 90 }];
+  vfx.enemyDefeated({ id: 1, tick: 10, position: positions[0], formationId: 81, armored: true });
+  assert.deepEqual(defeatRings(vfx, 10), [['#aa796e', 10, 20]]);
+  vfx.enemyDefeated({ id: 2, tick: 40, position: positions[1], formationId: 81 });
+  assert.deepEqual(defeatRings(vfx, 40), [['#aa796e', 10, 20], ['#ffe5a5', 40, 50]]);
   assert.equal(vfx.activeCount, 1);
-  for (const position of positions) assert.ok(projected.some(point => JSON.stringify(point) === JSON.stringify(position)));
+  vfx.enemyDefeated({ id: 3, tick: 70, position: positions[2], formationId: 81 });
+  const visible = point => point.x === 10 ? null : { x: point.x, y: point.z };
+  assert.deepEqual(defeatRings(vfx, 70, visible), [['#ffe5a5', 40, 50], ['#ffe5a5', 70, 80]]);
+  assert.deepEqual(defeatRings(vfx, 70, visible, true).map(ring => ring.slice(1)), [[40, 50], [70, 80]]);
+  assert.equal(vfx.activeCount, 1);
+  assert.deepEqual(defeatRings(vfx, 100), [['#ffe5a5', 70, 80]]);
+});
 
-  const expired = new SortieVfx(TICKS_PER_SECOND);
-  expired.enemyDefeated({ id: 4, tick: 20, position: positions[0], formationId: 82 });
-  expired.draw(context(), state(27), point => ({ x: point.x, y: point.z }), () => 0, null);
-  assert.equal(expired.activeCount, 1);
+test('a gap of 31 ticks starts a new chain even without a render, and squads remain independent', () => {
+  const vfx = new SortieVfx(TICKS_PER_SECOND);
+  for (const [id, tick, formationId] of [[1, 5, 11], [2, 35, 22], [3, 36, 11], [4, 37, 22]]) {
+    vfx.enemyDefeated({ id, tick, formationId, position: { x: id, z: tick, alt: 1 } });
+  }
+  assert.equal(vfx.activeCount, 3);
+  assert.deepEqual(defeatRings(vfx, 37), [
+    ['#c6b6a2', 1, 5], ['#c6b6a2', 2, 35], ['#ffe5a5', 4, 37], ['#c6b6a2', 3, 36],
+  ]);
+});
+
+test('recycling a cue slot discards its previous formation identity', () => {
+  const vfx = new SortieVfx(TICKS_PER_SECOND);
+  vfx.enemyDefeated({ id: 1, tick: 10, position: { x: 1, z: 0, alt: 0 }, formationId: 11 });
+  for (let i = 0; i < 79; i++) vfx.bossDefeated({ id: i, tick: 10, position: { x: 0, z: 0, alt: 0 } });
+  vfx.enemyDefeated({ id: 2, tick: 11, position: { x: 2, z: 0, alt: 0 }, formationId: 22 });
+  vfx.enemyDefeated({ id: 3, tick: 12, position: { x: 3, z: 0, alt: 0 }, formationId: 11 });
+  const visible = point => point.x ? { x: point.x, y: point.z } : null;
+  assert.deepEqual(defeatRings(vfx, 12, visible), [['#c6b6a2', 3, 0]]);
+  assert.equal(vfx.activeCount, 80);
+  assert.equal(vfx.droppedCount, 2);
 });
 
 test('observed spread and ground-fire FX never synthesize hit effects', () => {

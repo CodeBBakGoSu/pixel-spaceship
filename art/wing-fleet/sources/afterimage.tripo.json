@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315c-43ee-7552-bf20-e2bdef32f08c",
+  "model_id": "01a2315c-d513-7d2e-a19a-b0dd42a67f01",
+  "completed": "2026-12-01T11:28:17.171Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-afterimage",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Violet crescent aircraft, sharp outer wing vanes sweeping far behind pilot, broad unbroken leading crescent, deep central notch between long trailing tips. Pink illuminated exhaust cuts on trailing vanes, cool pale cockpit, indigo underbelly. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

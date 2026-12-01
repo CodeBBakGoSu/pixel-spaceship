@@ -1,3 +1,4 @@
+import { reservedWingSeats } from './wing-encounters.ts';
 import { phaseAt, SWARM_CAPS, type RegularSpawn } from './data/phases.ts';
 import { scaleTravel } from './data/speed.ts';
 import { SPAWN_WORLD } from './data/world.ts';
@@ -242,7 +243,11 @@ export function advancePhaseSpawns(state: StageState, ground: Ground, observeSwa
     const { kind, band, bearing, range } = regularPick(phase.enemies, rng);
     const member = { kind, band, bearing: bearing * Math.PI / 180, range };
     const before = state.nextId;
-    spawnWave(state, { time: state.tick / TICKS_PER_SECOND, members: [member] }, ground, rng);
+    const reserve = reservedWingSeats(state.tick);
+    if (!reserve || state.enemies.filter(enemy => enemy.kind !== 'gnat' && enemy.hp).length
+      + reserve + (kind === 'bomber' ? SPAWN_WORLD.bomberFormationSize : 1) <= phase.regularCap) {
+      spawnWave(state, { time: state.tick / TICKS_PER_SECOND, members: [member] }, ground, rng);
+    }
     if (kind === 'aegis') for (const enemy of state.enemies) if (enemy.id > before && enemy.kind === 'aegis') enemy.elite = true;
   }
   const gnatCount = gnatsPerMinute * minutes;
@@ -288,7 +293,7 @@ export function relocateStragglers(state: StageState, ground: Ground): void {
   const p = state.player, fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
   let escape: number | null | undefined;
   for (const enemy of state.enemies) {
-    if (!enemy.hp || enemy.entry || enemy.formation || enemy.sortieBoss || enemy.kind === 'gnat') continue;
+    if (!enemy.hp || enemy.entry || enemy.packId || enemy.formation || enemy.sortieBoss || enemy.kind === 'gnat') continue;
     const dx = p.x - enemy.x, dz = p.z - enemy.z;
     const aft = dx * fx + dz * fz;
     const outside = dx * dx + dz * dz > SPAWN_WORLD.recycleDistance ** 2;

@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315b-ab33-71d2-a82f-0fa1e2f44916",
+  "model_id": "01a2315c-20c7-738e-a056-3123e5f84616",
+  "completed": "2026-12-01T11:27:31.014Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-electrode",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Teal twin-pylon aircraft: tall upright lime-tipped electrode masts on both wingtips rise high above a wide straight low connecting crossbar, central slim graphite cockpit. Pylons solid with dark insulator bands, deep air gaps, readable tuning-fork front view. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

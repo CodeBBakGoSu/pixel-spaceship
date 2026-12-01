@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WING_GAIN } from '../src/sfx-samples.ts';
 import { CombatAudio } from '../src/combat-audio.ts';
 import { FLIGHT_AUDIO } from '../src/data/flight-audio.ts';
 import { mapFlightAudio } from '../src/flight-audio.ts';
@@ -24,6 +25,7 @@ function audioParam(value, currentTime = () => 0) {
       this.targets.push(event);
       scheduled.push(event);
     },
+    linearRampToValueAtTime(target, now) { this.setValueAtTime(target, now); },
     cancelScheduledValues(now) {
       this.cancellations.push(now);
       scheduled = scheduled.filter(event => event.now < now);
@@ -122,6 +124,10 @@ function browserAudio(t) {
         return this.node('filter', { frequency: audioParam(350), Q: audioParam(1) });
       }
 
+      createStereoPanner() {
+        return this.node('stereo-pan', { pan: audioParam(0, () => this.currentTime) });
+      }
+
       createWaveShaper() {
         return this.node('wave-shaper', { curve: null });
       }
@@ -150,7 +156,7 @@ function browserAudio(t) {
 
 function sampleBrowser(t, { missing = [], corrupt = [], gapless = false } = {}) {
   const { instances, userActivation } = browserAudio(t);
-  const shotKeys = ['hit', 'explosion', 'graze', 'parry', 'roll', 'warning', 'ace_alert',
+  const shotKeys = [...Object.keys(WING_GAIN), 'hit', 'explosion', 'graze', 'parry', 'roll', 'warning', 'ace_alert',
     'impact_tick', 'impact_body', 'impact_spark', 'cache_single', 'cache_triple', 'cache_jackpot', 'cache_evolution'];
   const loopKeys = ['engine_loop', 'afterburner_loop', 'wind_loop'];
   const keys = [...loopKeys, ...shotKeys];
@@ -227,8 +233,8 @@ test('approved sounds load once after activation and use the mixer, with a synth
   audio.unlock(gesture);
   audio.unlock(gesture);
   await finishDecoding();
-  assert.equal(requests.length, 18);
-  assert.equal(new Set(requests).size, 18);
+  assert.equal(requests.length, 18 + Object.keys(WING_GAIN).length);
+  assert.equal(new Set(requests).size, requests.length);
   assert.equal(warning.mock.callCount(), 1);
   const [context] = instances;
   audio.play('hit');
@@ -1202,4 +1208,68 @@ test('Ace lock scheduler keys tells and skips paused, muted, suspended and cance
   activeVoice.onended();
   assert.deepEqual(activeVoice.outputs, []);
   assert.deepEqual(activeGain.outputs, []);
+});
+
+test('the visible battery owns one panned charge voice and killing it or muting stops that voice', async t => {
+  const { instances, decoded } = sampleBrowser(t);
+  const audio = new CombatAudio();
+  audio.unlock(gesture);
+  await finishDecoding();
+  const [context] = instances;
+  const pos = { x: -30, z: -20, alt: 110 };
+  const state = { ...levelFlight, tick: 90, run: {} };
+  const focus = { actorId: 5, group: 5, point: pos, role: 'bomber', phase: 'warning',
+    action: 'wing.battery', since: 80, until: 140 };
+  const cue = (kind, id) => audio.wing.cue({ kind, actorId: id, position: pos, tick: 90 }, state, 0);
+  cue('bomber-charge', 5);
+  cue('bomber-charge', 6);
+  audio.updateWingFocus(state, focus, 0);
+  audio.updateWingFocus(state, focus, 0);
+  const [charge] = voicesFor(context, decoded.wing_bomber_charge);
+  assert.equal(voicesFor(context, decoded.wing_bomber_charge).length, 1);
+  assert.ok(charge.offset > 0, 'selected halfway through a warning, the sample enters mid-charge');
+  assert.ok(charge.outputs[0].outputs[0].pan.value < 0, 'port-side warning pans left');
+  audio.wing.defeat(6, pos, 90, undefined, true, state, 0);
+  assert.equal(charge.stopped, undefined);
+  audio.wing.defeat(5, pos, 91, undefined, true, state, 0);
+  assert.equal(charge.stopped, true);
+  assert.equal(voicesFor(context, decoded.wing_bomber_volley).length, 0);
+  audio.updateWingFocus(state, { ...focus, actorId: 9, group: 9 }, Math.PI);
+  cue('bomber-volley', 9);
+  assert.ok(voicesFor(context, decoded.wing_bomber_charge).at(-1).stopped);
+  assert.equal(voicesFor(context, decoded.wing_bomber_volley).length, 1);
+  audio.updateWingFocus(state, { ...focus, role: 'electrode', action: 'wing.pole' }, Math.PI);
+  const [warning] = voicesFor(context, decoded.wing_dash_warning);
+  assert.ok(warning.outputs[0].outputs[0].pan.value > 0, 'turning the camera around reverses side');
+  audio.setMuted(true);
+  assert.equal(warning.stopped, true);
+  assert.equal(audio.wing, undefined);
+  audio.setMuted(false);
+  audio.setVolume(0);
+  assert.equal(audio.wing, undefined);
+});
+
+test('combat one-shots retain kill spacing, flyby precedes counter, swarm voices leave warning capacity', async t => {
+  const { instances, decoded } = sampleBrowser(t);
+  const audio = new CombatAudio();
+  audio.unlock(gesture);
+  await finishDecoding();
+  const [context] = instances;
+  const state = { ...levelFlight, tick: 15, run: {} }, pos = { x: 15, z: 5, alt: 110 };
+  const cue = kind => audio.wing.cue({ kind, actorId: 4, position: pos, tick: 15 }, state, 0);
+  for (const tick of [10, 12, 15]) audio.wing.defeat(tick, pos, tick, 7, false, state, 0);
+  const [first] = voicesFor(context, decoded.wing_small_kill);
+  const [second, third] = voicesFor(context, decoded.wing_chain_kill);
+  assert.equal(first.startTime, 0);
+  assert.ok(Math.abs(second.startTime - 2 / 60) < 0.001);
+  assert.ok(Math.abs(third.startTime - 5 / 60) < 0.001);
+  assert.ok(third.playbackRate.value > second.playbackRate.value);
+  for (const effect of ['hit', 'shield', 'charge-pass', 'counter']) cue(effect);
+  assert.equal(voicesFor(context, decoded.wing_impact).length, 1);
+  assert.equal(voicesFor(context, decoded.wing_ricochet).length, 1);
+  assert.ok(voicesFor(context, decoded.wing_counter_open)[0].startTime > voicesFor(context, decoded.wing_flyby)[0].startTime);
+  for (let i = 0; i < 100; i++) audio.wing.defeat(i, pos, 15, undefined, false, state, 0);
+  assert.ok(['wing_small_kill', 'wing_chain_kill', 'wing_ricochet', 'wing_impact']
+    .flatMap(k => voicesFor(context, decoded[k])).filter(voice => !voice.stopped).length <= 5);
+  assert.equal(voicesFor(context, decoded.wing_counter_open)[0].stopped, undefined);
 });

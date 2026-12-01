@@ -21,6 +21,16 @@ const expected = {
   cache_triple: { loop: false, samples: 23373 },
   cache_jackpot: { loop: false, samples: 42336 },
   cache_evolution: { loop: false, samples: 42777 },
+  wing_impact: { loop: false, samples: 5954 },
+  wing_ricochet: { loop: false, samples: 16317 },
+  wing_small_kill: { loop: false, samples: 14553 },
+  wing_heavy_kill: { loop: false, samples: 49392 },
+  wing_chain_kill: { loop: false, samples: 9261 },
+  wing_dash_warning: { loop: false, samples: 26019 },
+  wing_flyby: { loop: false, samples: 22932 },
+  wing_bomber_charge: { loop: false, samples: 41895 },
+  wing_bomber_volley: { loop: false, samples: 21168 },
+  wing_counter_open: { loop: false, samples: 12789 },
 };
 
 test('the shipped SFX match the entries in the playback manifest', () => {
@@ -34,6 +44,10 @@ test('the shipped SFX match the entries in the playback manifest', () => {
   for (const [key, { loop, samples }] of Object.entries(expected)) {
     const entry = manifest[key];
     const file = statSync(new URL(`${key}.mp3`, directory));
+    if (key.startsWith('wing_')) {
+      assert.equal(entry.source_model, 'eleven_text_to_sound_v2');
+      assert.match(entry.source_take, /^[A-Za-z0-9]{20}$/);
+    }
     assert.equal(entry.loop, loop, key);
     assert.equal(entry.samples, samples, key);
     assert.equal(entry.sampleRate, 44100, key);

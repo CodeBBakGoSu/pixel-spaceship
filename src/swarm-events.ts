@@ -35,8 +35,10 @@ function launch(state: StageState, event: SwarmEvent, ground: Ground, observe?: 
   const retire = new Set(live.filter((enemy, i) => i < live.length + requested - state.swarmCap || enemy.band === open));
   if (retire.size) state.enemies = state.enemies.filter(enemy => !retire.has(enemy));
   const phase = phaseAt(event.start), until = (event.start + event.duration) * TICKS_PER_SECOND;
+  const packId = state.nextId + 1;
   for (const { x, z, band, flight } of slots.slice(0, requested)) {
     const enemy = makeGnat(state, x, z, band, gnatVariantAt(phase, random(rng)));
+    enemy.packId = packId;
     enemy.eventFlight = flight;
     enemy.leaveAt = until;
     state.enemies.push(enemy);

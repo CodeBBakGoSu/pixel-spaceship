@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315e-7a82-76f5-a94d-248bdcf0de4e",
+  "model_id": "01a2315e-ff66-73ce-afb3-00d9a5d41bdd",
+  "completed": "2026-12-01T11:30:39.078Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-spotter",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. High observation aircraft, pale-violet rectangular hollow wing frame and a bright golden forward sensor dish. Obvious hollow center and broad planform. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

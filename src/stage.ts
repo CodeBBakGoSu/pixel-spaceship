@@ -5,7 +5,7 @@ import { gnatBursts } from './combat-feedback.ts';
 import { scaleTravel } from './data/speed.ts';
 import { FLY_IN_WORLD, WORLD_SITES } from './data/world.ts';
 import { isWater } from './world.ts';
-import { advanceRoll, canRoll, rollAltitude, rollLateralStep } from './roll.ts';
+import { advanceRoll, canRoll, rollBoltImmune, rollAltitude, rollLateralStep } from './roll.ts';
 import { ROLL_CHORD_MS, ROLL_TURN_DEADZONE } from './data/roll.ts';
 import { WAVE_FLY_IN_TICKS } from './fly-in.ts';
 import type { CombatEvents } from './hostile-events.ts';
@@ -14,6 +14,9 @@ import { advanceManeuver, BODY_GRACE_TICKS, canManeuver, exitAltitude, MANEUVERS
 import { ENEMY_KINDS, enemyContactDamage, isBodyHazard, isNewEnemyKind, type NewEnemyKind } from './enemy-kinds.ts';
 import { addBomberEscort, advanceEnemies, formationIdForDefeat, makeEnemy, placeSkimEnemy, postponeEnemyShot, warnHarrier } from './stage-enemies.ts';
 import { advancePhaseSpawns, relocateStragglers, spawnWave, trimEscorts, WAVES } from './spawn-director.ts';
+import { advanceEchoWakes, recordWingBreak } from './wing-combat.ts';
+import { advanceWingEncounters, launchWing } from './wing-encounters.ts';
+import { setWingObserver } from './hostile-events.ts';
 import { advancePhaseDirector } from './phase-director.ts';
 import { random, rngStream } from './stage-random.ts';
 import { GNAT, RUN_BOSS_SECONDS, RUN_END_SECONDS, SWARM_CAPS } from './data/phases.ts';
@@ -244,7 +247,7 @@ function applyGearEffects(state: StageState, card: DraftCard, previousHullBonus:
 
 const fixtureBands: Record<NewEnemyKind, Band> = {
   skimmer: 0, spotter: 2, hound: 1, 'twin-chaser': 1, flanker: 2, crosswing: 1,
-  harrier: 1, diver: 2, manta: 2, mender: 1, bomber: 1, turret: 1,
+  harrier: 1, diver: 2, manta: 2, mender: 1, bomber: 1, turret: 1, electrode: 1, afterimage: 1,
 };
 
 function applyFixture(state: StageState, options: StageOptions, ground: Ground): void {
@@ -264,6 +267,9 @@ function applyFixture(state: StageState, options: StageOptions, ground: Ground):
     stageRosterFixture(state, ground, options.fixtureCue);
   } else if (landmark) {
     Object.assign(state.player, { x: landmark.x, z: landmark.z - scaleTravel(70), altitude: landmark.alt });
+  } else if (fixture === 'electrode' || fixture === 'afterimage') {
+    state.nextWave = WAVES.length;
+    launchWing(state, fixture === 'electrode' ? 'barrier' : 'wake', ground);
   } else if (isNewEnemyKind(fixture)) {
     state.nextWave = WAVES.length;
     const p = state.player;
@@ -806,8 +812,12 @@ function advanceSalvage(state: StageState, ground: Ground, events: CombatEvents 
     }
     state.effects.push({ kind: 'burst', x: enemy.x, z: enemy.z, alt: enemy.alt, life: 0.42 });
     if (enemy.kind === 'gnat') gnatBursts.add(state.effects[state.effects.length - 1]);
+    if (state.run && enemy.packId && enemy.packId === state.wingBeat?.groupId
+      && (enemy.kind === 'electrode' || !state.enemies.some(e => e.packId === enemy.packId && e.hp > 0))) {
+      recordWingBreak(state, enemy);
+    }
     events?.destroyed?.(enemy.kind, !!enemy.carrier, enemy.id, { x: enemy.x, z: enemy.z, alt: enemy.alt }, state.tick,
-      formationIdForDefeat(enemy), enemy.kind === 'aegis' || !!enemy.eliteSquad || enemy.gnatVariant === 'armored');
+      formationIdForDefeat(enemy), enemy.kind === 'aegis' || enemy.kind === 'bomber' || !!enemy.eliteSquad || enemy.gnatVariant === 'armored', enemy.yaw);
   }
   if (state.run) mergeSalvage(state);
   state.enemies = state.enemies.filter(enemy => enemy.hp > 0);
@@ -930,6 +940,9 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
       delete state.rally;
       delete state.claimedSites;
       delete state.phaseDirector;
+      delete state.echoWakes;
+      delete state.wingBeat;
+      delete state.swarmBreakUntil;
       Object.assign(state, createStage({ ...parseStageOptions(''), seed: launch?.seed ?? state.seed,
         view: state.initialView, time: 0, mode: state.run ? 'survivors' : 'legacy', mobile: state.swarmCap === SWARM_CAPS.mobile,
         profile: launch?.profile ?? state.profile, daily: launch?.daily ?? state.daily, heat: launch?.heat ?? state.heat,
@@ -949,6 +962,7 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   }
   if (state.paused) return;
 
+  setWingObserver(state, events?.wingCue);
   state.tick++;
   // --- S7e lane ---
   if (state.boss && state.boss.defeatedAt !== null) {
@@ -1012,6 +1026,7 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
     spawnEliteSquad(state, ground);
     updateRunSlots(state.run, state.tick, !!state.boss);
     advancePhaseDirector(state, ground);
+    advanceWingEncounters(state, ground);
     const ringActive = advanceSwarmEvent(state, ground, observeSwarm);
     advancePhaseSpawns(state, ground, observeSwarm, ringActive);
   } else {
@@ -1053,12 +1068,14 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   }
   if (state.weaponFx.length > WEAPON_FX_LIMIT) state.weaponFx.splice(0, state.weaponFx.length - WEAPON_FX_LIMIT);
   advanceEnemyHazards(state, ground, events);
+  advanceEchoWakes(state, events);
 
   if (state.tick > state.bodyGraceUntil) {
     const p = state.player;
     for (const enemy of state.enemies) {
       const contact = state.run ? spheresOverlap3d(playerSpatialPoint(p), 0, enemy, BODY_RADIUS)
         : inBand(enemy.alt, p.altitude) && Math.hypot(enemy.x - p.x, enemy.z - p.z) < BODY_RADIUS;
+      if (enemy.kind === 'twin-chaser' && enemy.charge?.phase === 'charging' && rollBoltImmune(state.roll)) continue;
       if (enemy.hp && !enemy.entry && isBodyHazard(enemy, !!state.run) && contact) {
         hurtPlayer(state, enemy, events, enemyContactDamage(enemy, !!state.run, state.tick));
         if (!enemy.carrier && !enemy.eliteSquad) enemy.hp = 0;

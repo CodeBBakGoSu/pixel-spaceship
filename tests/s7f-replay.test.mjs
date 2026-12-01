@@ -10,10 +10,10 @@ import { AdaptiveQuality } from '../src/render-quality.ts';
 import { createStage, parseStageOptions, RUN_END_TICK, stepStage } from '../src/stage.ts';
 import { World } from '../src/world.ts';
 
-// Survivors seed 11 finishes the full sortie through Ace. Seed 1 ends before the later encounters.
+// Survivors seed 3 defeats the third-phase Ace after flying the full encounter schedule.
 const terminalReplays = {
   legacy: { seed: 1, hash: '1ba96a2d9956f3bcb8c10a6ccf51a4db02e523d41d6132b8fa2f4658a12942d5' },
-  survivors: { seed: 11, hash: '0a9165bd1af44eed4833c2b5255b52501c49d06cac1e808a3bf23beb255d0423' },
+  survivors: { seed: 3, hash: '92cbf2d8900085565c73c15b647489e8fcc330211804797dedab5b629c75d9f5' },
 };
 const world = new World();
 const ground = (x, z) => world.height(x, z);
@@ -36,6 +36,10 @@ for (const [mode, { seed, hash }] of Object.entries(terminalReplays)) {
       }
       if (quality) assert.equal(quality.tier, 'low');
       assert.equal(stage.phase, 'clear');
+      if (mode === 'survivors') {
+        assert.equal(stage.boss?.phase, 3);
+        assert.equal(stage.boss.crashed, true);
+      }
       assert.equal(createHash('sha256').update(JSON.stringify(stage)).digest('hex'), hash);
     }
   });

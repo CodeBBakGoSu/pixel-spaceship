@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315f-1e38-7c2a-9379-34fb914739ac",
+  "model_id": "01a2315f-8a8a-7793-bb6e-2285823637ed",
+  "completed": "2026-12-01T11:31:14.698Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-flanker",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Slim steel-blue flanking aircraft with two long straight wingtip outriggers and narrow body, cyan cabin, deep slots between hull and tips. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

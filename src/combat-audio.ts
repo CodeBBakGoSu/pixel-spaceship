@@ -1,4 +1,6 @@
 import { FLIGHT_AUDIO } from './data/flight-audio.ts';
+import { WingAudio } from './wing-audio.ts';
+import type { WingFocus } from './wing-focus.ts';
 import { ACE } from './data/ace.ts';
 import { FlightAudio, type FlightAudioState, type FlightSound } from './flight-audio.ts';
 import { IMPACT_LAYERS, type ImpactCue } from './impact-audio.ts';
@@ -41,6 +43,7 @@ interface AudioOutput {
   aceLockCues: { pulses: readonly AudioBuffer[]; window: AudioBuffer };
   samples: SfxSamples;
   flight?: FlightAudio;
+  wing?: WingAudio;
 }
 
 type AceLockCueKind = 'pulse' | 'window';
@@ -192,6 +195,16 @@ export class CombatAudio {
     this.debugSamples = debugSamples;
   }
 
+  get wing(): WingAudio | undefined {
+    const output = this.output;
+    if (!output || this.isMuted || this.level === 0 || this.suspended || output.context.state !== 'running') return;
+    return output.wing ??= new WingAudio(output.context, output.effects, output.master, output.samples);
+  }
+
+  updateWingFocus(state: StageState, focus: WingFocus | null, yaw: number): void {
+    if (state.run && (focus || this.output?.wing)) this.wing?.focus(state, focus, yaw);
+  }
+
   get muted(): boolean { return this.isMuted; }
   get volume(): number { return this.level; }
 
@@ -210,7 +223,7 @@ export class CombatAudio {
   setMuted(muted: boolean): void {
     if (this.isMuted === muted) return;
     this.isMuted = muted;
-    if (muted) this.pendingCache = undefined;
+    if (muted) { this.pendingCache = undefined; this.output?.wing?.reset(); }
     this.updateGain();
     if (muted) this.stopAceLockVoice();
     if (typeof window !== 'undefined') {
@@ -222,7 +235,7 @@ export class CombatAudio {
   setVolume(volume: number): void {
     if (!Number.isFinite(volume)) return;
     this.level = Math.max(0, Math.min(1, volume));
-    if (this.level === 0) this.pendingCache = undefined;
+    if (this.level === 0) { this.pendingCache = undefined; this.output?.wing?.reset(); }
     this.updateGain();
     if (this.level === 0) this.stopAceLockVoice();
   }
@@ -275,7 +288,7 @@ export class CombatAudio {
     if (suspended === this.suspended) return;
     this.suspended = suspended;
     if (suspended) this.stopAceLockVoice();
-    if (suspended) this.pendingCache = undefined;
+    if (suspended) { this.pendingCache = undefined; this.output?.wing?.reset(); }
     const context = this.output?.context;
     if (!context || context.state === 'closed') return;
     // Submit both requests, even if a quick visibility reversal races the state change.

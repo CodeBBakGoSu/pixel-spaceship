@@ -281,3 +281,56 @@
   #survivor-weapons li { width: 27px; height: 27px; }
   .survivor-stats > div { gap: 1px; padding: 2px; }
 }
+
+#wing-focus, #wing-bracket {
+  --wing-ink: #ffbd72;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+:is(#wing-focus, #wing-bracket)[data-phase="attack"] { --wing-ink: #ff795c; }
+:is(#wing-focus, #wing-bracket)[data-phase="counter"] { --wing-ink: #74f5d0; }
+#wing-focus:not([hidden]) {
+  height: 34px;
+  display: grid;
+  grid-template: 1fr 1fr / 18px 1fr;
+  align-items: center;
+  gap: 0 4px;
+  padding: 3px 5px 4px;
+  background: #101e2bef;
+  border-left: 2px solid var(--wing-ink);
+  box-shadow: 0 0 0 1px #1d2e38;
+  line-height: 1;
+}
+#wing-focus::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--wing-ink);
+  transform: scaleX(var(--wing-progress, 0));
+  transform-origin: left center;
+}
+#wing-focus > i {
+  grid-row: span 2;
+  width: 13px;
+  height: 15px;
+  justify-self: center;
+  background: var(--wing-ink);
+  clip-path: polygon(50% 0, 100% 66%, 62% 52%, 62% 100%, 38% 100%, 38% 52%, 0 66%);
+}
+#wing-focus b { color: var(--wing-ink); font-size: 11px; }
+#wing-focus span { color: #fff8e9; font-size: 10px; white-space: nowrap; }
+#wing-bracket { width: 18px; height: 18px; filter: drop-shadow(0 1px 1px #132331); }
+#wing-bracket::before, #wing-bracket::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  border: 2px solid var(--wing-ink);
+}
+#wing-bracket::before { left: 0; border-right: 0; }
+#wing-bracket::after { right: 0; border-left: 0; }

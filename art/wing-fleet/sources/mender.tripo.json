@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a23160-916c-72a3-ad51-0770ab5e7a8d",
+  "model_id": "01a23161-2c0c-729a-914c-3503e792bbca",
+  "completed": "2026-12-01T11:33:01.58Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-mender",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Small green rescue drone, oval U-shaped open airframe, prominent pale-green repair emitter in the open throat, two aft stabilizers. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

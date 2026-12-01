@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315b-aca2-7ef9-a3a8-78170ecf3d7a",
+  "model_id": "01a2315c-27b5-74a0-85be-7c1424703d14",
+  "completed": "2026-12-01T11:27:32.789Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-bomber",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Large lumbering olive gunship with a short thick stepped hull and very broad wings carrying TWO distinct protruding forward-facing cylindrical gun batteries, one on each side; dark air gaps around each nacelle. Gun muzzles dark magenta, pale cockpit, angular tail. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

@@ -69,8 +69,10 @@ export function spawnSwarm(state: StageState, phase: RunPhase, members: number, 
     if (room <= 0 || pack.size <= 0) break;
     const layout = packSites(ground, projected, pack.direction, pack.band, formation, pack.size);
     if (!layout) continue;
+    const packId = state.nextId + 1;
     for (const { x, z } of layout.sites) {
       const gnat = makeGnat(state, x, z, pack.band, gnatVariantAt(phase, random(rng)));
+      gnat.packId = packId;
       const anchor = formation === 'encircle' ? projected
         : { x: x + layout.fx * GNAT.range, z: z + layout.fz * GNAT.range };
       beginEnemyFlyIn(state, gnat, ground, anchor, 0.16);

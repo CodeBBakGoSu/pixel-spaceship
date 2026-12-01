@@ -1,3 +1,5 @@
+import { aceAreaContact, VENT_RADIUS } from './wing-combat.ts';
+import { aegisBlocks } from './data/roster.ts';
 import { ACE } from './data/ace.ts';
 import { WEAPONS, type WeaponId } from './data/items.ts';
 import { adjacentBand, bandAltitude, bandDistance, contactBand, playerBand, SKIM_BAND, type FlightBand } from './bands.ts';
@@ -172,7 +174,13 @@ function advanceRail(state: StageState, source: Position, level: number, ground:
   // Skip terrain rays while no target is even in the unoccluded firing lane.
   if (repeat === undefined && charge === null && !contacts.some(onRail)) return;
   for (const { from, to } of lines) {
-    const fraction = visibleFraction(state, from, to, ground);
+    let fraction = visibleFraction(state, from, to, ground);
+    // A front-facing plate terminates the normal rail or an individual prism ray at its surface.
+    if (state.run) for (const enemy of contacts) {
+      if (enemy.kind !== 'aegis' || !aegisBlocks(enemy, from.x, from.z)) continue;
+      const plate = impactTime3d(from, to.x - from.x, to.z - from.z, to.alt - from.alt, enemy, 9);
+      fraction = Math.min(fraction, plate);
+    }
     to.x = from.x + (to.x - from.x) * fraction;
     to.z = from.z + (to.z - from.z) * fraction;
     to.alt = from.alt + (to.alt - from.alt) * fraction;
@@ -181,7 +189,12 @@ function advanceRail(state: StageState, source: Position, level: number, ground:
     const damage = weaponDamage(state, 'rail', rail.damage);
     const sharedAfterglowHits = state.run?.evolutions?.rail === 'prism-lance' ? [] : null;
     for (const target of contacts) {
-      if (onRail(target)) hitTarget(state, target, damage, 'rail', source);
+      if (!onRail(target)) continue;
+      if (target.kind === 'ace') {
+        const contact = aceAreaContact(state, target, vent => lines.some(line =>
+          pointSegmentDistanceSquared3d(vent, line.from, line.to) <= (width + VENT_RADIUS) ** 2));
+        hurtAce(state, target, damage, 'rail', contact);
+      } else hitTarget(state, target, damage, 'rail', source);
     }
     for (const line of lines) {
       state.weaponFx.push({ kind: 'rail-beam', ...line, radius: width, until: state.tick + BEAM_TICKS });
@@ -461,7 +474,11 @@ function explode(state: StageState, shot: Extract<RangedShot, { kind: 'seeker' |
     }
   }
   const ace = lockedAce(state, shot.lockId);
-  if (ace && matches(ace)) hitTarget(state, ace, shot.damage, shot.weapon);
+  if (ace && matches(ace)) {
+    const contact = aceAreaContact(state, ace, vent => range2(state, shot, vent) <= shot.radius ** 2
+      && visibleFraction(state, shot, vent, ground) >= 1);
+    hurtAce(state, ace, shot.damage, shot.weapon, contact);
+  }
   state.weaponFx.push({
     kind: isFlak ? 'flak-blast' : 'seeker-blast',
     from: { x: shot.x, z: shot.z, alt: state.run ? shot.alt : skybreaker ? BANDS[1] : shot.alt },

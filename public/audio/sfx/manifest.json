@@ -134,5 +134,95 @@
   "sampleRate": 44100,
   "durationSec": 0.97,
   "bytes": 10494
+ },
+ "wing_impact": {
+  "source_take": "ycGWXo3ef5gfGZ4HSZLo",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 5954,
+  "sampleRate": 44100,
+  "durationSec": 0.13501,
+  "bytes": 2551
+ },
+ "wing_ricochet": {
+  "source_take": "qhDfWqFsoHBRq2DqZciM",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 16317,
+  "sampleRate": 44100,
+  "durationSec": 0.37,
+  "bytes": 5373
+ },
+ "wing_small_kill": {
+  "source_take": "LRXOEOYaQwPlBDZOi7iT",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 14553,
+  "sampleRate": 44100,
+  "durationSec": 0.33,
+  "bytes": 4746
+ },
+ "wing_heavy_kill": {
+  "source_take": "OulWNw47Ktcjw6ooiCXH",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 49392,
+  "sampleRate": 44100,
+  "durationSec": 1.12,
+  "bytes": 14150
+ },
+ "wing_chain_kill": {
+  "source_take": "6heGbWJFsjVORLSwDgJp",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 9261,
+  "sampleRate": 44100,
+  "durationSec": 0.21,
+  "bytes": 3492
+ },
+ "wing_dash_warning": {
+  "source_take": "cwct9tBEyRyv6cdG2bvZ",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 26019,
+  "sampleRate": 44100,
+  "durationSec": 0.59,
+  "bytes": 7880
+ },
+ "wing_flyby": {
+  "source_take": "qYxrBnvbu6InpVOGPksv",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 22932,
+  "sampleRate": 44100,
+  "durationSec": 0.52,
+  "bytes": 6940
+ },
+ "wing_bomber_charge": {
+  "source_take": "rR7BDr5bJozEzWq4cE28",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 41895,
+  "sampleRate": 44100,
+  "durationSec": 0.95,
+  "bytes": 12269
+ },
+ "wing_bomber_volley": {
+  "source_take": "2q3t8GKA1hb1fT1qCnpq",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 21168,
+  "sampleRate": 44100,
+  "durationSec": 0.48,
+  "bytes": 6626
+ },
+ "wing_counter_open": {
+  "source_take": "6wMym1KQCyL1bBhqZtW4",
+  "source_model": "eleven_text_to_sound_v2",
+  "loop": false,
+  "samples": 12789,
+  "sampleRate": 44100,
+  "durationSec": 0.29,
+  "bytes": 4432
  }
 }

@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315f-f69a-7ad2-b730-bc68ed1c5eb7",
+  "model_id": "01a23160-73e6-7670-8672-a1f1405cc410",
+  "completed": "2026-12-01T11:32:14.438Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-diver",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Gold-edged navy diving delta with a broad arrow planform, square wingtips and a distinct gold central dorsal blade. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

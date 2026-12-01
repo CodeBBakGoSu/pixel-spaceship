@@ -1,6 +1,14 @@
 const SAMPLE_PATH = './audio/sfx/';
 
+export const WING_GAIN = {
+  wing_impact: 0.34, wing_ricochet: 0.49, wing_small_kill: 0.61, wing_heavy_kill: 0.76,
+  wing_chain_kill: 0.62, wing_dash_warning: 0.77, wing_flyby: 0.72, wing_bomber_charge: 0.84,
+  wing_bomber_volley: 0.50, wing_counter_open: 0.70,
+} as const;
+export type WingSample = keyof typeof WING_GAIN;
+
 export const SFX_CUE_GAIN = {
+  ...WING_GAIN,
   hit: 0.55, explosion: 1, graze: 0.32, parry: 0.50, roll: 0.44, warning: 0.48, ace_alert: 0.72,
   impact_tick: 0.27, impact_body: 0.24, impact_spark: 0.23,
   cache_single: 0.53, cache_triple: 0.55, cache_jackpot: 0.64, cache_evolution: 0.64,

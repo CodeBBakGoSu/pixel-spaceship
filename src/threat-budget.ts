@@ -50,6 +50,8 @@ function withinBudget(events: readonly ThreatSpend[], tick: number): boolean {
 export function trySpendThreat(state: StageState, request: ThreatRequest): boolean {
   if (!state.run || !state.threatBudget) return true;
 
+  if (state.tick < (state.swarmBreakUntil ?? 0) && !state.boss && (!state.sortieBoss || !!state.sortieBoss.outcome)
+    && (request.source.startsWith('regular:') || request.source.startsWith('escort:'))) return false;
   const activeFromTick = request.activeFromTick ?? request.tick;
   const activeUntilTick = request.activeUntilTick ?? request.tick + THREAT_BUDGET.directionTicks;
   if (activeUntilTick <= activeFromTick) return false;

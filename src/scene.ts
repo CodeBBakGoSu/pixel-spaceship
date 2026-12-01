@@ -5,6 +5,8 @@ import {
   RingGeometry, Scene, TorusGeometry, Vector3, WebGLRenderer, WebGLRenderTarget,
   Vector4, type BufferGeometry, type Camera,
 } from 'three';
+import { WingVisuals } from './wing-visuals.ts';
+import type { WingCombatCue } from './hostile-events.ts';
 import { bakeVoxels } from '../proto/three/src/voxel-geometry.ts';
 import { crosswingTrail, CROSSWING_TRAIL_SEGMENTS } from './attack-trail.ts';
 import { batchBursts, gnatBursts } from './combat-feedback.ts';
@@ -260,6 +262,7 @@ export class FlightScene {
     kind, mesh: instances(bakeAirframe(enemyAirframe(kind)), ENEMY_KINDS[kind].cap, this.voxelMaterial), count: 0,
   }));
   private readonly airframeByKind = new Map<EnemyKind, (typeof this.airframes)[number]>(this.airframes.map(batch => [batch.kind, batch]));
+  private readonly wingVisuals = new WingVisuals();
   private readonly rosterVisuals = new RosterVisuals();
   private readonly airframeLods = [
     airframeLod(this.ship, () => bakeAirframe(playerAirframe(true))),
@@ -337,7 +340,7 @@ export class FlightScene {
     this.scene.add(this.terrain.group, this.atmosphere.group);
     if (this.feelEnabled) this.scene.add(makeSky());
     this.shotTraces.renderOrder = -1;
-    this.scene.add(this.ship, this.drones, this.gnats, this.rosterVisuals.group, this.pickupVisuals.group, this.chestMarkers, this.bullets, this.shotTraces, this.sparks,
+    this.scene.add(this.ship, this.drones, this.gnats, this.wingVisuals.group, this.rosterVisuals.group, this.pickupVisuals.group, this.chestMarkers, this.bullets, this.shotTraces, this.sparks,
       this.shadows, this.bombs, this.blast, this.mines, this.flak, this.ghost, this.ribbon, this.pursuitRings, this.bodyShimmer,
       this.flareVisuals.group, this.hostileVisuals.group, this.enemyTrails,
       this.defenseDrones, this.weaponLinks, this.weaponRings, this.aegisInnerRings, this.aegisOuterRings,
@@ -437,6 +440,7 @@ export class FlightScene {
   dispose(): void {
     // Loss has already freed the GL allocations. Detach Three's canvas listeners and drop its caches.
     this.sortieVfx.clear();
+    this.wingVisuals.dispose();
     this.renderer.dispose();
   }
 
@@ -788,12 +792,16 @@ export class FlightScene {
     this.sortieVfx.hit(weapon, { tick, position, source });
   }
 
-  recordEnemyDefeat(event: { id: number; tick: number; position: Position; formationId?: number; armored?: boolean }): void {
+  wingCombatCue(cue: WingCombatCue): void { this.wingVisuals.impact(cue); }
+
+  recordEnemyDefeat(event: { id: number; tick: number; position: Position; formationId?: number; armored?: boolean; kind?: EnemyKind; yaw?: number }): void {
     this.sortieVfx.enemyDefeated(event);
+    if (event.kind) this.wingVisuals.defeat(event.id, event.kind, event.tick, event.position, event.yaw ?? 0);
   }
 
   recordBossDefeat(event: { id: number; tick: number; position: Position }): void {
     this.sortieVfx.bossDefeated(event);
+    this.wingVisuals.defeat(event.id, 'ace', event.tick, event.position, -this.rosterVisuals.ace.rotation.y);
   }
 
   recordPickupVfx(event: PickupVisualEvent): void {
@@ -807,7 +815,7 @@ export class FlightScene {
       (from, to) => clipProjectSortieSegment(this.camera, this.framing.width, this.framing.height, from, to));
   }
 
-  clearSortieVfx(): void { this.sortieVfx.clear(); }
+  clearSortieVfx(): void { this.sortieVfx.clear(); this.wingVisuals.clear(); }
 
   // Match the model size and the flattened TOP presentation, not its simulation altitude.
   projectAirframe(state: StageState, subject: 'boss' | 'player') {
@@ -976,7 +984,9 @@ export class FlightScene {
         continue;
       }
       const batch = this.airframeByKind.get(enemy.kind);
-      const warning = (enemy.tell || enemy.maneuver?.phase === 'warning') && Math.floor(state.tick / 7) % 2;
+      const portSignal = enemy.kind === 'aegis' || enemy.kind === 'bomber' || enemy.kind === 'twin-chaser'
+        || enemy.kind === 'electrode' || enemy.kind === 'afterimage';
+      const warning = !portSignal && (enemy.tell || enemy.maneuver?.phase === 'warning') && Math.floor(state.tick / 7) % 2;
       const paint = (enemy.burnUntil ?? 0) > state.tick ? fireTint : enemy.hitUntil > state.tick ? 0xffffc1 : warning ? 0xffd069
         : enemy.carrier ? 0xffe4aa : batch ? 0xffffff : 0xffe5db;
       const mesh = batch?.mesh ?? this.drones, index = batch ? batch.count++ : drones++;
@@ -1021,6 +1031,7 @@ export class FlightScene {
     // --- S7e lane ---
     const boss = state.boss;
     if (castShadows && boss && !boss.crashed) this.writeShadow(shadows++, boss.x, boss.z, 14, 11, boss.yaw, boss.alt);
+    this.wingVisuals.update(state, flat ? TOP_FLIGHT : undefined, this.reducedMotion.matches);
     this.rosterVisuals.update(state, flat ? TOP_FLIGHT : undefined, this.reducedMotion.matches);
     upload(this.shadows, shadows);
 
@@ -1105,7 +1116,19 @@ export class FlightScene {
     }
     upload(this.bombs, bombs);
     const batchedGnats = batchBursts(state.effects, effect => gnatBursts.has(effect), this.gnatBatch);
-    if (batchedGnats) {
+    if (batchedGnats && state.run) {
+      let shown = 0;
+      for (let i = state.effects.length - 1; i >= 0 && shown < COMBAT_FEEDBACK.batchParticles && sparks < 240; i--) {
+        const effect = state.effects[i];
+        if (!gnatBursts.has(effect)) continue;
+        const age = Math.max(0, 0.42 - effect.life), angle = i * 2.4;
+        const size = Math.max(0.6, effect.life * 7);
+        this.write(this.sparks, sparks++, effect.x + Math.sin(angle) * age * 14,
+          effect.z + Math.cos(angle) * age * 14, flat ? TOP_FLIGHT + 7 : effect.alt + age * 9,
+          angle, size, size, size * 1.7, 0xffdf93);
+        shown++;
+      }
+    } else if (batchedGnats) {
       const batch = this.gnatBatch;
       for (let i = 0; i < COMBAT_FEEDBACK.batchParticles && sparks < 240; i++) {
         const angle = i * 2.4, reach = 4 + (0.42 - batch.life) * 65;

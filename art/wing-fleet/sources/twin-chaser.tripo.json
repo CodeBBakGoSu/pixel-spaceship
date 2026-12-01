@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a23159-d5b1-7397-882c-b9de5e3b1ca2",
+  "model_id": "01a2315a-4998-77ed-8ea3-d6d3df4c21fa",
+  "completed": "2026-12-01T11:25:30.392Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-twin-chaser",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Orange ram fighter with two very long sharp copper nose prongs, an unmistakable open air gap all the way to the aft cockpit, dark swept stub wings and high outer tail fins. Two isolated amber lamps at the forward tips. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

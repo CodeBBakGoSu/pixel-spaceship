@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315a-1680-741d-8641-4b28a02f4a7c",
+  "model_id": "01a2315a-972d-797a-bc8f-6cabed50f1f9",
+  "completed": "2026-12-01T11:25:50.253Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-aegis",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Short wide shield aircraft, single thick curved cobalt armor plate on the entire FRONT/nose, exposed dark narrow waist, two copper vents on the unarmored trailing sides and rear. Deep armored brow; cyan strip across the frontal glacis. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

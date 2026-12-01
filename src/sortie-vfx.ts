@@ -1,4 +1,5 @@
 import type { WeaponId } from './data/items.ts';
+import { COMBAT_FEEDBACK } from './data/combat-feedback.ts';
 import { BANDS } from './bands.ts';
 import type { Position, Shot, StageState, WeaponFx } from './stage-types.ts';
 
@@ -23,33 +24,35 @@ const COLORS: Record<WeaponId, string> = {
 };
 
 const DURATIONS: Record<SortieVfxId, number> = {
-  'W01-F': 0.3, 'W01-H': 0.48, 'W02-F': 0.34, 'W02-H': 0.46, 'W03-F': 1.4, 'W03-H': 0.68,
+  'W01-F': 0.3, 'W01-H': 0.15, 'W02-F': 0.34, 'W02-H': 0.46, 'W03-F': 1.4, 'W03-H': 0.68,
   'W04-F': 1, 'W04-H': 0.57, 'W05-F': 1.05, 'W05-H': 0.56, 'W06-F': 1.1, 'W06-H': 0.8,
   'W07-F': 1.05, 'W07-H': 0.84, 'W08-F': 1.05, 'W08-H': 1, 'W09-F': 1.05, 'W09-H': 1,
-  'W10-F': 1.5, 'W10-H': 0.84, D01: 1.02, D02: 1.02, D03: 1.4, D04: 1.55,
+  'W10-F': 1.5, 'W10-H': 0.84, D01: 1.02, D02: 1.02, D03: 0.63, D04: 1.55,
 };
 
 const MAX_CUES = 80;
 const MAX_SEEN_KEYS = 256;
-const MAX_PENDING_FORMATIONS = 16;
-const FORMATION_WINDOW_SECONDS = 0.12;
 const MAX_PROJECTILE_TRAILS = 56;
 const MAX_WAKE_SEGMENTS = 24;
 
-type Cue = {
-  active: boolean;
+type Accent = {
   effect: SortieVfxId;
   born: number;
-  until: number;
   duration: number;
-  priority: number;
   seed: number;
   position: Position;
+};
+
+type Cue = Accent & {
+  active: boolean;
+  until: number;
+  priority: number;
   source: Position;
   target: Position;
   hasSource: boolean;
   hasTarget: boolean;
-  positions: Position[];
+  formationId?: number;
+  chain: Accent[];
 };
 
 type ScreenPoint = { x: number; y: number };
@@ -84,7 +87,7 @@ function copyPoint(into: Position, from: Position): void { into.x = from.x; into
 function copyPosition(from: Position): Position { return point(from.x, from.z, from.alt); }
 function createCue(): Cue {
   return { active: false, effect: 'W01-F', born: 0, until: 0, duration: 1, priority: 0, seed: 0,
-    position: point(), source: point(), target: point(), hasSource: false, hasTarget: false, positions: [] };
+    position: point(), source: point(), target: point(), hasSource: false, hasTarget: false, chain: [] };
 }
 function shotWeapon(shot: Shot): WeaponId | null {
   if (shot.kind === 'twin' || shot.kind === 'strafe') return 'twin';
@@ -164,7 +167,6 @@ export class SortieVfx {
   private seenWeaponFx = new WeakSet<object>();
   private seenFlares = new WeakSet<object>();
   private seenBombs = new WeakSet<object>();
-  private formations = new Map<number, { born: number; members: { id: number; tick: number; position: Position; armored: boolean }[] }>();
   private sequence = 0;
   private lastTick = -1;
   private pickupActivityUntil = -1;
@@ -181,44 +183,42 @@ export class SortieVfx {
   get droppedCount(): number { return this._dropped; }
 
   fire(weapon: WeaponId, event: { tick: number; position: Position; source?: Position; target?: Position; eventId?: number | string }): void {
-    this.addCue(weaponVfxId(weapon, 'fire'), event.tick, event.position, event.source, event.target, [], 1,
+    this.addCue(weaponVfxId(weapon, 'fire'), event.tick, event.position, event.source, event.target, 1,
       event.eventId === undefined ? undefined : 'fire:' + weapon + ':' + event.eventId);
   }
 
   hit(weapon: WeaponId, event: { tick: number; position: Position; source?: Position; targetId?: number; eventId?: number | string }): void {
-    this.addCue(weaponVfxId(weapon, 'hit'), event.tick, event.position, event.source, undefined, [], 2,
+    this.addCue(weaponVfxId(weapon, 'hit'), event.tick, event.position, event.source, undefined, 2,
       event.eventId === undefined ? undefined : 'hit:' + weapon + ':' + event.eventId);
   }
 
   enemyDefeated(event: { id: number; tick: number; position: Position; armored?: boolean; formationId?: number }): void {
     const key = 'enemy:' + event.id + ':' + event.tick;
     if (!this.claim(key, event.tick)) return;
-    const member = { id: event.id, tick: event.tick, position: copyPosition(event.position), armored: !!event.armored };
-    if (event.formationId === undefined) {
-      this.addCue(defeatVfxId({ armored: member.armored }), event.tick, member.position, undefined, undefined, [], 2);
-      return;
-    }
-    let group = this.formations.get(event.formationId);
-    if (!group) {
-      if (this.formations.size >= MAX_PENDING_FORMATIONS) {
-        const oldest = [...this.formations.entries()].sort((a, b) => a[1].born - b[1].born)[0];
-        if (oldest) this.flushFormation(oldest[0], event.tick);
+    if (event.formationId !== undefined) {
+      const gap = this.ticksPerSecond * COMBAT_FEEDBACK.formationKillGapSeconds;
+      const group = this.cues.find(cue => {
+        if (!cue.active || cue.until <= event.tick || cue.formationId !== event.formationId) return false;
+        const previous = cue.chain[cue.chain.length - 1]?.born ?? cue.born;
+        return event.tick >= previous && event.tick - previous <= gap;
+      });
+      if (group) {
+        const duration = Math.max(1, Math.round(this.ticksPerSecond * DURATIONS.D03));
+        group.chain.push({ effect: 'D03', born: event.tick, position: copyPosition(event.position),
+          duration, seed: group.seed + group.chain.length + 1 });
+        group.until = Math.max(group.until, event.tick + duration);
+        if (group.chain.length === 2) group.formationId = undefined;
+        return;
       }
-      group = { born: event.tick, members: [] };
-      this.formations.set(event.formationId, group);
     }
-    group.members.push(member);
-    if (group.members.length >= 3) {
-      const members = group.members.splice(0, 3);
-      this.addCue('D03', event.tick, members[0].position, undefined, undefined, members.map(item => item.position), 2);
-      if (group.members.length === 0) this.formations.delete(event.formationId);
-    }
+    const cue = this.addCue(defeatVfxId({ armored: event.armored }), event.tick, event.position, undefined, undefined, 2);
+    if (cue) cue.formationId = event.formationId;
   }
 
   bossDefeated(event: { id: number; tick: number; position: Position; eventId?: number | string }): void {
     const key = 'boss:' + (event.eventId ?? event.id + ':' + event.tick);
     if (!this.claim(key, event.tick)) return;
-    this.addCue('D04', event.tick, event.position, undefined, undefined, [], 3);
+    this.addCue('D04', event.tick, event.position, undefined, undefined, 3);
   }
 
   pickupEvent(event: PickupVisualEvent): void {
@@ -264,7 +264,6 @@ export class SortieVfx {
       this.seenBombs.add(bomb);
       this.fire('bomb-bay', { tick: bomb.born, position: bomb, source: bomb, eventId: 'bomb:' + this.sequence++ });
     }
-    this.flushExpiredFormations(state.tick);
     this.visualLoad = this.activeCount + Math.ceil(state.shots.length / 5) + state.weaponFx.length
       + Math.ceil(state.effects.length / 2) + Math.ceil(state.pickups.length / 4);
     this.pruneKeys(state.tick);
@@ -283,7 +282,6 @@ export class SortieVfx {
       if (!this.terminalClock) {
         this.terminalClock = { tick: state.tick, now: nowMs };
         for (const cue of this.cues) if (cue.effect !== 'D04') cue.active = false;
-        this.formations.clear();
       }
       renderTick = Math.max(state.tick, this.terminalClock.tick
         + Math.floor(Math.max(0, nowMs - this.terminalClock.now) * this.ticksPerSecond / 1000));
@@ -297,21 +295,25 @@ export class SortieVfx {
       if (!cue.active) continue;
       if (mode === 'defeat' && cue.effect !== 'D04') continue;
       if (renderTick >= cue.until) { cue.active = false; continue; }
-      const hasLineSegment = cue.effect === 'W04-F' || cue.effect === 'W10-F';
-      const segment = hasLineSegment && cue.hasSource && cue.hasTarget
-        ? projectSegment?.(cue.source, cue.target) ?? null
-        : null;
-      const projectedOrigin = project(cue.position);
-      if (!projectedOrigin && !segment) continue;
-      const origin = projectedOrigin ?? segment!.from;
-      const progress = clamp((renderTick - cue.born) / cue.duration, 0, 1);
-      const source = segment?.from ?? (cue.hasSource ? project(cue.source) : null);
-      const target = segment?.to ?? (cue.hasTarget ? project(cue.target) ?? origin : origin);
-      const protectedBoss = bossArea && cue.effect !== 'D04'
-        && Math.hypot(origin.x - bossArea.x, origin.y - bossArea.y) < bossArea.radius + 12 * unit;
-      const detail = reducedMotion ? 0.25 : protectedBoss ? density * 0.38 : density;
-      drawCue(ctx, cue, origin, source, target, progress, unit, detail, protectedBoss ? 12 * unit : Infinity,
-        reducedMotion, project);
+      // The first kill keeps its own light/heavy accent. Later members share its pool slot.
+      for (let i = 0; i <= cue.chain.length; i++) {
+        const accent = i === 0 ? cue : cue.chain[i - 1];
+        const age = renderTick - accent.born;
+        if (age < 0 || age >= accent.duration) continue;
+        const hasLineSegment = accent.effect === 'W04-F' || accent.effect === 'W10-F';
+        const segment = hasLineSegment && cue.hasSource && cue.hasTarget
+          ? projectSegment?.(cue.source, cue.target) ?? null
+          : null;
+        const origin = project(accent.position) ?? segment?.from;
+        if (!origin) continue;
+        const source = segment?.from ?? (cue.hasSource ? project(cue.source) : null);
+        const target = segment?.to ?? (cue.hasTarget ? project(cue.target) ?? origin : origin);
+        const protectedBoss = bossArea && accent.effect !== 'D04'
+          && Math.hypot(origin.x - bossArea.x, origin.y - bossArea.y) < bossArea.radius + 12 * unit;
+        const detail = reducedMotion ? 0.25 : protectedBoss ? density * 0.38 : density;
+        drawCue(ctx, accent, origin, source, target, age / accent.duration, unit, detail,
+          protectedBoss ? 12 * unit : Infinity, reducedMotion);
+      }
     }
     if (mode === 'flight') {
       if (!reducedMotion) {
@@ -333,7 +335,6 @@ export class SortieVfx {
     this.seenWeaponFx = new WeakSet();
     this.seenFlares = new WeakSet();
     this.seenBombs = new WeakSet();
-    this.formations.clear();
     this.sequence = 0;
     this.lastTick = -1;
     this.pickupActivityUntil = -1;
@@ -343,7 +344,7 @@ export class SortieVfx {
   }
 
   private addCue(effect: SortieVfxId, tick: number, position: Position, source?: Position, target?: Position,
-    positions: readonly Position[] = [], priority = 1, key?: string): void {
+    priority = 1, key?: string): Cue | undefined {
     if (key && !this.claim(key, tick)) return;
     let cue = this.cues.find(item => !item.active || item.until <= tick);
     if (!cue) {
@@ -366,11 +367,9 @@ export class SortieVfx {
     cue.hasTarget = target !== undefined;
     if (source) copyPoint(cue.source, source);
     if (target) copyPoint(cue.target, target);
-    cue.positions.length = Math.min(3, positions.length);
-    for (let i = 0; i < cue.positions.length; i++) {
-      if (!cue.positions[i]) cue.positions[i] = point();
-      copyPoint(cue.positions[i], positions[i]);
-    }
+    cue.formationId = undefined;
+    cue.chain.length = 0;
+    return cue;
   }
 
   private claim(key: string, tick: number): boolean {
@@ -382,21 +381,6 @@ export class SortieVfx {
 
   private pruneKeys(tick: number): void {
     for (const [key, until] of this.seenKeys) if (tick > until) this.seenKeys.delete(key);
-  }
-
-  private flushExpiredFormations(tick: number): void {
-    const window = Math.max(1, Math.round(this.ticksPerSecond * FORMATION_WINDOW_SECONDS));
-    for (const [id, group] of this.formations) if (tick - group.born >= window) this.flushFormation(id, tick);
-  }
-
-  private flushFormation(id: number, tick: number): void {
-    const group = this.formations.get(id);
-    if (!group) return;
-    for (const member of group.members) {
-      this.addCue(defeatVfxId({ armored: member.armored }), member.tick, member.position, undefined, undefined, [], 2);
-    }
-    this.formations.delete(id);
-    this.lastTick = Math.max(this.lastTick, tick);
   }
 
   private drawProjectileTrails(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
@@ -508,9 +492,8 @@ function shard(ctx: CanvasRenderingContext2D, x: number, y: number, color: strin
   ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(cx + dx, cy); ctx.lineTo(cx - dx * 0.3, cy + dy); ctx.closePath(); ctx.fill();
 }
 
-function drawCue(ctx: CanvasRenderingContext2D, cue: Cue, origin: ScreenPoint, source: ScreenPoint | null,
-  target: ScreenPoint, progress: number, unit: number, detail: number, protectedRadius: number, reducedMotion: boolean,
-  project: SortieProjection): void {
+function drawCue(ctx: CanvasRenderingContext2D, cue: Accent, origin: ScreenPoint, source: ScreenPoint | null,
+  target: ScreenPoint, progress: number, unit: number, detail: number, protectedRadius: number, reducedMotion: boolean): void {
   const color = cue.effect.startsWith('D') ? '#ffc36c' : COLORS[weaponForEffect(cue.effect)];
   const start = source ?? origin, dx = target.x - start.x, dy = target.y - start.y;
   const length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length;
@@ -651,12 +634,8 @@ function drawCue(ctx: CanvasRenderingContext2D, cue: Cue, origin: ScreenPoint, s
       circle(ctx, origin.x, origin.y, 6 * unit * (1 + progress), '#aa796e', 1.5 * unit, pulse);
       break;
     case 'D03':
-      for (let i = 0; i < cue.positions.length; i++) {
-        const screen = project(cue.positions[i]) ?? origin;
-        const beat = clamp((progress - i * 0.2) * 2.5, 0, 1);
-        circle(ctx, screen.x, screen.y, (3 + beat * 10) * unit, '#ffe5a5', 1.5 * unit, 1 - beat);
-        sparks(ctx, screen.x, screen.y, '#ce7d67', beat, cue.seed + i, 5, 16, unit, detail);
-      }
+      circle(ctx, origin.x, origin.y, (3 + progress * 10) * unit, '#ffe5a5', 1.5 * unit, pulse);
+      sparks(ctx, origin.x, origin.y, '#ce7d67', progress, cue.seed, 5, 16, unit, detail);
       break;
     case 'D04':
       if (progress < 0.32) {

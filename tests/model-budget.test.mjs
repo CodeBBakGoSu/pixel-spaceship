@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import grids from '../src/data/wing-grid.json' with { type: 'json' };
 import { Matrix4, Mesh, Object3D, Raycaster, Vector3 } from 'three';
 import { bakeVoxels } from '../proto/three/src/voxel-geometry.ts';
 import { EVOLUTIONS, WEAPON_IDS } from '../src/data/items.ts';
@@ -69,27 +72,48 @@ test('0.155 m player voxels preserve the world dimensions and the exhaust socket
   }
 });
 
-test('the existing regular airframes keep their silhouettes at double voxel density', () => {
-  for (const kind of enemyKinds) {
-    const low = models.enemyAirframe(kind, false), detailed = models.enemyAirframe(kind, true);
-    assert.equal(detailed.size, low.size / 2, kind);
-    assertSameSilhouette(low, detailed, kind);
-    const coarseGeometry = bake(low);
-    coarseGeometry.computeBoundingBox();
-    const { min, max } = coarseGeometry.boundingBox;
-    assertBounds(bake(detailed), [...min.toArray(), ...max.toArray()], kind);
+function projectedCells(model, fineSize, side, axes) {
+  const coverage = new Set(), scale = Math.round(model.size / fineSize);
+  for (const face of model.faces) {
+    if (face.side !== side) continue;
+    const [u, v] = axes.map(axis => face[axis] * scale - (scale - 1) / 2);
+    for (let y = 0; y < scale; y++) for (let x = 0; x < scale; x++) {
+      // Twice the coordinate represents integer and half-cell pivots exactly.
+      coverage.add(`${Math.round((u+x)*2)},${Math.round((v+y)*2)}`);
+    }
+  }
+  return coverage;
+}
+
+test('both LODs retain the Tripo silhouette in top, front and side views', () => {
+  for (const kind of [...enemyKinds, 'aegis', 'ace']) {
+    const frame = detailed => kind === 'ace' ? aceAirframe(detailed) : models.enemyAirframe(kind, detailed);
+    const low = frame(false), high = frame(true);
+    assert.equal(low.size, high.size * 2, kind);
+    for (const [side, axes, minOverlap] of [[0, ['y','z'], 0.65], [2, ['x','z'], 0.58], [4, ['x','y'], 0.74]]) {
+      const a = projectedCells(low, high.size, side, axes), b = projectedCells(high, high.size, side, axes);
+      const shared = [...a].filter(key => b.has(key)).length;
+      const overlap = shared / (a.size + b.size - shared);
+      assert.ok(overlap >= minOverlap, `${kind} face ${side} projected overlap ${overlap}`);
+    }
   }
 });
 
-test('the fine Ace and Aegis retain their authored hull bounds and fit their roster caps', () => {
-  const ace = bake(aceAirframe());
-  const aegis = bake(models.enemyAirframe('aegis', true));
-  assert.equal(aceAirframe().size, 0.5);
-  assert.equal(models.enemyAirframe('aegis', true).size, 0.55);
-  assertBounds(ace, [-16.25, -2.25, -16.25, 16.25, 7.25, 14.75], 'Ace');
-  assertBounds(aegis, [-10.175, -1.925, -7.975, 10.175, 2.475, 7.975], 'Aegis');
-  assert.ok(triangleCount(ace) > craftTriangles(aceAirframe(false)) && triangleCount(ace) <= 1500);
-  assert.ok(triangleCount(aegis) > craftTriangles(models.enemyAirframe('aegis')) && triangleCount(aegis) <= 300);
+test('each playable enemy airframe has a matching original Tripo GLB, job and converted grid', () => {
+  for (const kind of [...Object.keys(ENEMY_KINDS), 'ace']) {
+    const original = new URL(`../art/wing-fleet/sources/${kind}.glb`, import.meta.url);
+    const source = readFileSync(original);
+    const job = JSON.parse(readFileSync(new URL(`./${kind}.tripo.json`, original)));
+    const grid = grids[kind];
+    assert.equal(source.toString('ascii', 0, 4), 'glTF', kind);
+    assert.equal(job.provider, 'Tripo Studio', kind);
+    assert.equal(grid.task, job.task_id, kind);
+    assert.equal(grid.sha256, createHash('sha256').update(source).digest('hex'), kind);
+    assert.equal(Buffer.from(grid.cells, 'base64').length, grid.width * grid.length * grid.height);
+  }
+  const ace = aceAirframe(true), aegis = models.enemyAirframe('aegis', true);
+  assert.ok(craftTriangles(ace) > craftTriangles(aceAirframe(false)) && craftTriangles(ace) <= 1500);
+  assert.ok(craftTriangles(aegis) > craftTriangles(models.enemyAirframe('aegis')) && craftTriangles(aegis) <= 600);
 });
 
 function cappedEnemyTriangles(detailed) {

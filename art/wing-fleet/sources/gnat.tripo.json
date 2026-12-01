@@ -1,0 +1,15 @@
+{
+  "provider": "Tripo Studio",
+  "task_id": "01a2315d-063a-726a-8b54-1aa0ca1dfa7c",
+  "model_id": "01a2315d-898d-72e5-b88c-528923d9958c",
+  "completed": "2026-12-01T11:29:03.373Z",
+  "request": {
+    "family": "smart_mesh",
+    "model_version": "Nexus-v1.0-20260214",
+    "face_limit": 3000,
+    "texture": true,
+    "pbr": false,
+    "idempotency_key": "aster-survivor-wings-v1-gnat",
+    "prompt_text": "One fictional voxel arcade airframe for the same game faction. Tiny disposable triangular dart drone, three sharp points, unusually wide paper dart wings, small orange central dorsal ridge and two separated tail stubs. Single simple low-detail mesh with sparse charcoal details, recognizable in swarms. Isolated single game-ready model, no text, no pedestal, no environment, matte enamel hard-surface panels, avoid projections and fine greeble. Nose toward -Z and Y up."
+  }
+}

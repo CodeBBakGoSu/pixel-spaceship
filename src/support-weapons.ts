@@ -1,3 +1,4 @@
+import { aceAreaContact } from './wing-combat.ts';
 import { WEAPONS } from './data/items.ts';
 import { CLOSE_EVOLUTIONS } from './data/close-evolutions.ts';
 import { buffTuning, hitWindow, weaponCooldown, weaponDamage } from './loadout.ts';
@@ -64,8 +65,10 @@ function advanceWake(state: StageState, level: number): void {
     for (let lane = 0; lane < segments.length && target.hp > 0; lane++) {
       if (state.tick < (target.ionReadyAt?.[lane] ?? 0)
         || !crossesWake(segments[lane], target, width, window, plasma, !!state.run)) continue;
-      if (target.kind === 'ace') hurtAce(state, target, damage, 'ion');
-      else hurtEnemy(state, target, damage, { weapon: 'ion' });
+      if (target.kind === 'ace') {
+        const contact = aceAreaContact(state, target, vent => crossesWake(segments[lane], vent, width, window, plasma, !!state.run));
+        hurtAce(state, target, damage, 'ion', contact);
+      } else hurtEnemy(state, target, damage, { weapon: 'ion' });
       (target.ionReadyAt ??= [0, 0, 0])[lane] = next;
     }
   };
@@ -121,7 +124,8 @@ function advanceDrones(state: StageState, level: number): void {
     if (ace && aceVulnerable(ace) && (state.run || inBand(drone.alt, ace.alt, window))) {
       const range = state.run ? Math.sqrt(distanceSquared3d(drone, ace)) : Math.hypot(drone.x - ace.x, drone.z - ace.z);
       if (range <= tuning.hitRadius && state.tick >= (ace.droneReadyAt ?? 0)) {
-        hurtAce(state, ace, damage, 'drones');
+        const contact = aceAreaContact(state, ace, vent => distanceSquared3d(drone, vent) <= tuning.hitRadius ** 2);
+        hurtAce(state, ace, damage, 'drones', contact);
         ace.droneReadyAt = next;
       }
       if (shotRoom && ace.hp && range < best) target = ace;
@@ -208,7 +212,7 @@ function advanceAegis(state: StageState): void {
   }
   const ace = activeAce(state);
   if (!ace || !aceVulnerable(ace) || state.tick < (ace.aegisReadyAt ?? 0) || !colliding(ace, window)) return;
-  hurtAce(state, ace, damage, 'pods');
+  hurtAce(state, ace, damage, 'pods', aceAreaContact(state, ace, vent => colliding(vent, window)));
   ace.aegisReadyAt = next;
 }
 

@@ -8,6 +8,11 @@ import { SPAWN_WORLD } from './data/world.ts';
 import { ROSTER } from './data/roster.ts';
 import { scaleTravel } from './data/speed.ts';
 import { planFlyIn, sampleFlyIn, WAVE_FLY_IN_TICKS } from './fly-in.ts';
+import { interceptSeconds, playerFlightVelocity } from './hostile-aim.ts';
+import { rollBoltImmune } from './roll.ts';
+import { advanceAfterimage, advanceElectrode, openWingCounter } from './wing-combat.ts';
+import { bomberMuzzle } from './wing-hardpoints.ts';
+import { wingCue } from './hostile-events.ts';
 import type { CombatEvents } from './hostile-events.ts';
 import { nearestBand } from './maneuvers.ts';
 import { angleTo, BANDS, clamp, fireHostile, FLAK_LIFE, inBand, MINE_LIMIT, STEP, TICKS_PER_SECOND } from './stage-combat.ts';
@@ -30,7 +35,7 @@ const FLYBY = ROSTER.flyby;
 const bomberFormationIds = new WeakMap<Enemy, number>();
 
 export function formationIdForDefeat(enemy: Enemy): number | undefined {
-  return enemy.formation?.leader ?? bomberFormationIds.get(enemy);
+  return enemy.packId ?? enemy.wingAttack?.groupId ?? enemy.formation?.leader ?? bomberFormationIds.get(enemy);
 }
 
 function shotInterval(state: StageState, ticks: number, enemy?: Enemy): number {
@@ -347,19 +352,31 @@ function pursuitBoost(state: StageState, enemy: Enemy): number {
   return 1;
 }
 
-function moveTwinChaser(state: StageState, enemy: Enemy, ground: Ground, angle: number, range: number): void {
+function moveTwinChaser(state: StageState, enemy: Enemy, ground: Ground, angle: number, range: number, events?: CombatEvents): void {
   const speed = ENEMY_KINDS['twin-chaser'].speed;
   const charge = enemy.charge;
   if (!charge) {
     steer(state, enemy, ground, angle + (enemy.id % 2 ? 0.18 : -0.18), speed);
+    if (enemy.packId && enemy.id !== enemy.packId) {
+      const leader = state.enemies.find(other => other.id === enemy.packId && other.hp > 0);
+      if (leader) return; // the leader commits both paths in one warning
+    }
     if (range <= scaleTravel(112) && state.tick >= enemy.maneuverAt) {
       const director = state.phaseDirector;
-      if (director?.six && (director.sixTwinStarted || state.tick < director.sixTellUntil)) {
+      if (!enemy.packId && director?.six && (director.sixTwinStarted || state.tick < director.sixTellUntil)) {
         enemy.maneuverAt = Math.max(enemy.maneuverAt,
           director.sixTwinStarted ? state.tick + THREAT_BUDGET.spacingTicks : director.sixTellUntil);
         return;
       }
-      const yaw = enemy.yaw, length = scaleTravel(170);
+      let yaw = enemy.yaw, length = scaleTravel(170);
+      if (state.run) {
+        // Commit to the pilot's current course, including the time spent winding up.
+        const v = playerFlightVelocity(state), p = state.player;
+        const dx = p.x + v.x * 0.7 - enemy.x, dz = p.z + v.z * 0.7 - enemy.z;
+        const lead = Math.min(3.2, interceptSeconds(dx, dz, 0, v.x, v.z, scaleTravel(108)));
+        yaw = Math.atan2(dx + lead * v.x, dz + lead * v.z);
+        length = Math.hypot(dx + lead * v.x, dz + lead * v.z) + 115;
+      }
       const target = { x: enemy.x + Math.sin(yaw) * length, z: enemy.z + Math.cos(yaw) * length };
       if (!trySpendThreat(state, {
         tick: state.tick + 42, activeFromTick: state.tick, activeUntilTick: state.tick + 234,
@@ -369,12 +386,21 @@ function moveTwinChaser(state: StageState, enemy: Enemy, ground: Ground, angle: 
         enemy.maneuverAt = state.tick + THREAT_BUDGET.spacingTicks;
         return;
       }
-      if (director?.six) {
+      if (!enemy.packId && director?.six) {
         director.sixTwinStarted = true;
         director.sixTellUntil = state.tick + 42;
       }
       enemy.charge = { phase: 'warning', yaw, target, until: state.tick + 42 };
       enemy.tell = { kind: 'charge', started: state.tick, until: state.tick + 42, target: { ...target, alt: enemy.alt } };
+      if (enemy.packId === enemy.id) {
+        const mate = state.enemies.find(other => other !== enemy && other.packId === enemy.id && other.kind === 'twin-chaser' && other.hp);
+        if (mate) {
+          const parallel = { x: mate.x + target.x - enemy.x, z: mate.z + target.z - enemy.z };
+          mate.charge = { phase: 'warning', yaw, target: parallel, until: enemy.charge.until };
+          mate.tell = { ...enemy.tell, target: { ...parallel, alt: mate.alt } };
+        }
+      }
+      wingCue(state, 'charge-warning', enemy, enemy, events);
       completeIntroAttack(state, [enemy]);
     }
     return;
@@ -384,12 +410,22 @@ function moveTwinChaser(state: StageState, enemy: Enemy, ground: Ground, angle: 
     if (state.tick >= charge.until) {
       delete enemy.tell;
       charge.phase = 'charging';
-      charge.until = state.tick + 132;
+      charge.until = state.tick + (state.run ? 235 : 132);
     }
     return;
   }
   if (charge.phase === 'charging') {
-    steer(state, enemy, ground, charge.yaw, scaleTravel(92));
+    steer(state, enemy, ground, charge.yaw, scaleTravel(state.run ? 108 : 92));
+    if (state.run && !charge.passed) {
+      const distance = Math.hypot(range, enemy.alt - state.player.altitude);
+      if (charge.closest !== undefined && distance > charge.closest && charge.closest < 28) {
+        charge.passed = true;
+        if (charge.closest > 7 || rollBoltImmune(state.roll) || state.tick <= state.bodyGraceUntil) {
+          wingCue(state, 'charge-pass', enemy, enemy, events);
+          openWingCounter(state, enemy, 156, events);
+        }
+      } else charge.closest = distance;
+    }
     const remaining = (charge.target.x - enemy.x) * Math.sin(charge.yaw)
       + (charge.target.z - enemy.z) * Math.cos(charge.yaw);
     if (remaining <= 0 || state.tick >= charge.until) {
@@ -875,6 +911,29 @@ function moveBomber(state: StageState, enemy: Enemy, ground: Ground, angle: numb
     return;
   }
 
+  if (state.run) {
+    if (range > ROSTER.bomber.range && enemy.tell?.kind !== 'gun') return;
+    const wasCharging = enemy.tell?.kind === 'gun';
+    if (attackReady(state, enemy, 'gun', 78, events, 2)) {
+      const side = enemy.batterySide ?? 1;
+      const pod = { ...enemy, ...bomberMuzzle(enemy, side) };
+      for (const spread of [-0.16, 0, 0.16]) fireHostile(state, pod, ENEMY_KINDS.bomber.boltSpeed, spread, events, enemy.batteryTarget);
+      wingCue(state, 'bomber-volley', enemy, pod, events);
+      delete enemy.batteryTarget;
+      enemy.shotAt = state.tick + shotInterval(state, 380);
+    } else if (!wasCharging && enemy.tell?.kind === 'gun') {
+      enemy.batterySide = enemy.batterySide === 1 ? -1 : 1;
+      const velocity = playerFlightVelocity(state), p = state.player;
+      const dx = p.x + velocity.x * 1.3 - enemy.x, dz = p.z + velocity.z * 1.3 - enemy.z;
+      const lead = Math.min(HOSTILE_BOLT_LIFE, interceptSeconds(dx, dz, p.altitude - enemy.alt,
+        velocity.x, velocity.z, ENEMY_KINDS.bomber.boltSpeed * 1.3, velocity.alt));
+      enemy.batteryTarget = { x: enemy.x + dx + velocity.x * lead,
+        z: enemy.z + dz + velocity.z * lead, alt: p.altitude + (lead + 1.3) * velocity.alt };
+      wingCue(state, 'bomber-charge', enemy, bomberMuzzle(enemy, enemy.batterySide), events);
+    }
+    return;
+  }
+
   const { warningTicks, range: maxRange, tailRange, tailHalfAngle, mineOffset, cooldownTicks } = ROSTER.bomber;
   const tail = range <= tailRange && inBand(enemy.alt, state.player.altitude)
     && Math.abs(headingDelta(enemy.yaw + Math.PI, angle)) <= tailHalfAngle;
@@ -891,6 +950,21 @@ function moveBomber(state: StageState, enemy: Enemy, ground: Ground, angle: numb
 }
 
 function moveAegis(state: StageState, enemy: Enemy, ground: Ground, angle: number, range: number, events?: CombatEvents): void {
+  if (enemy.screen) {
+    const bomber = state.enemies.find(other => other.id === enemy.screen!.bomberId && other.hp > 0);
+    if (bomber) {
+      // Hold the arrival-facing armor in front of the battery. It cannot pivot to cover a flank.
+      const yaw = enemy.screen.yaw;
+      const dx = bomber.x + Math.sin(yaw) * 34 - enemy.x, dz = bomber.z + Math.cos(yaw) * 34 - enemy.z;
+      const response = Math.min(3, ROSTER.aegis.speed / (Math.hypot(dx, dz) || 1));
+      enemy.vx = dx * response;
+      enemy.vz = dz * response;
+      enemy.alt += Math.max(-0.4, Math.min(0.4, bomber.alt - enemy.alt));
+      bankToward(enemy, yaw);
+      return;
+    }
+    delete enemy.screen;
+  }
   const { speed, boltSpeed, range: maxRange, orbitRange, orbitMargin, orbitAngle, warningTicks, cooldownTicks } = ROSTER.aegis;
   enemy.closeRange = rangeMode(enemy.closeRange, range, orbitRange, orbitMargin);
   const side = enemy.id % 2 ? 1 : -1;
@@ -1069,6 +1143,7 @@ export function spawnEscortGnats(state: StageState, source: Position & { band: B
   const phase = state.run && phaseAt(state.tick / TICKS_PER_SECOND);
   const escortRng = { rng: state.seed ^ state.nextId };
   let spawned = 0;
+  const packId = state.nextId + 1;
   for (let i = 0; i < members && spawned < room; i++) {
     const yaw = aim + (2 * (i + 0.5) / members - 1) * ROSTER.gnat.escortHalfFan;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
@@ -1078,6 +1153,7 @@ export function spawnEscortGnats(state: StageState, source: Position & { band: B
     const variant = phase ? gnatVariantAt(phase, random(escortRng)) : undefined;
     const gnat = makeGnat(state, spot.x, spot.z, source.band, variant);
     gnat.alt = source.alt;
+    if (state.run) gnat.packId = packId;
     gnat.leaveAt = state.tick + GNAT.lifeSeconds * TICKS_PER_SECOND;
     gnat.vx = fx * GNAT.speed;
     gnat.vz = fz * GNAT.speed;
@@ -1126,6 +1202,13 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
       // Fly-in skips attack AI. Collision checks use the entry flag until arrival.
       continue;
     }
+    if (enemy.kind === 'electrode' || enemy.kind === 'afterimage') {
+      if (!introSuppressed) {
+        if (enemy.kind === 'electrode') advanceElectrode(state, enemy, ground, events);
+        else advanceAfterimage(state, enemy, ground, events);
+      }
+      continue;
+    }
     if (enemy.escortClearYaw !== undefined) {
       const speed = enemy.flightSpeed ?? (ENEMY_KINDS[enemy.kind] as { speed?: number }).speed ?? 1;
       steer(state, enemy, ground, enemy.escortClearYaw, speed);
@@ -1168,7 +1251,7 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
       const remaining = Math.hypot(tx, tz);
       steer(state, enemy, ground, remaining > 0.001 ? Math.atan2(tx, tz) : enemy.yaw, Math.min(course.speed, remaining / STEP));
     } else if (enemy.kind === 'twin-chaser') {
-      moveTwinChaser(state, enemy, ground, angle, range);
+      moveTwinChaser(state, enemy, ground, angle, range, events);
     } else if (enemy.kind === 'crosswing') {
       moveCrosswing(state, enemy, ground, angle, range);
     } else if (enemy.kind === 'manta') {

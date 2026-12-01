@@ -7,6 +7,7 @@ import { PHASES, SWARM_CAPS } from './data/phases.ts';
 import { ROSTER } from './data/roster.ts';
 import { ENEMY_KINDS } from './enemy-kinds.ts';
 import { aceAirframe } from './models-roster.ts';
+import { bomberMuzzle } from './wing-hardpoints.ts';
 import { rollAttitude } from './roll.ts';
 import { BANDS, clamp, FLAK_RADIUS } from './stage-combat.ts';
 import type { Enemy, Position, StageState } from './stage-types.ts';
@@ -168,6 +169,13 @@ export class RosterVisuals {
         this.marker(enemy, muzzle, 4.2 + progress * 2.4, flat);
         this.tracer(enemy, tell, flat ? plane + 3 : undefined, 7);
         this.marker(tell, burst, FLAK_RADIUS * (0.24 + progress * 0.76), flat);
+        continue;
+      }
+      if (enemy.kind === 'bomber' && enemy.batterySide && tell.kind === 'gun') {
+        // The actual barrel is lit by WingVisuals; originate its aiming line at the same fixture.
+        if (enemy.batteryTarget) {
+          this.tracer(bomberMuzzle(enemy, enemy.batterySide), enemy.batteryTarget, flat ? plane + 2 : undefined);
+        }
         continue;
       }
       if (tell.kind === 'gnat' && ++gnats > gnatMarks) continue;
