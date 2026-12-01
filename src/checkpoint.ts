@@ -1,4 +1,5 @@
 import { normalizeMetrics } from './meta.ts';
+import { boostAirspeed } from './flight.ts';
 import { aceHull, deployAce } from './ace.ts';
 import { ACE } from './data/ace.ts';
 import { GNAT, PHASES, PHASE_SECONDS, RUN_BOSS_SECONDS } from './data/phases.ts';
@@ -92,6 +93,11 @@ export function decodeCheckpoint(raw: string | null, ground?: Ground): StageStat
       || ![state.enemies, state.shots, state.pickups, state.effects, state.draft, state.picks].every(Array.isArray)
       || ![state.seed, state.rng, state.player.x, state.player.z, state.player.altitude, state.hull, state.maxHull, state.level]
         .every(Number.isFinite) || state.maxHull <= 0) return null;
+    if (state.boosting && state.boostThrust === undefined) {
+      // These saves used the old 172 → 155 m/s ignition curve; SPD scaled both speeds equally.
+      const oldSpeed = boostAirspeed(state.boostTicks, { cruise: 88, boost: 155, ignition: 172 });
+      state.boostThrust = Math.min(1, (oldSpeed - 88) / (88 * 0.8));
+    }
     if (!state.run.statLevels) {
       if (version === VERSION) return null;
       migrateCombatBalance(state);

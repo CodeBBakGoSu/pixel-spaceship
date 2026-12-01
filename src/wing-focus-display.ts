@@ -4,10 +4,9 @@ import type { createTranslator } from './i18n.ts';
 import type { StageState } from './stage-types.ts';
 import type { WingFocus } from './wing-focus.ts';
 
-export function wingBearing(state: StageState, focus: WingFocus, viewYaw: number): number {
+export function wingBearing(state: StageState, focus: WingFocus, screenHeading: number): number {
   const dx = focus.point.x - state.player.x, dz = focus.point.z - state.player.z;
-  const heading = state.view === 'overhead' ? 0 : viewYaw;
-  return Math.atan2(dx, dz) - heading;
+  return Math.atan2(dx, dz) - screenHeading;
 }
 
 /** Find the closest free space on the edge that faces the threat. */

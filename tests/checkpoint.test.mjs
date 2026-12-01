@@ -27,8 +27,9 @@ test('checkpoints exist only at nonterminal survivor phase transitions', () => {
 });
 
 test('restoring a phase boundary preserves the deterministic state and the next inputs', () => {
-  const original = stateAt(480 * 60, 'survivors', { climb: -1 });
+  const original = stateAt(480 * 60, 'survivors', { climb: -1, boost: true });
   assert.ok(original.player.pitch < 0);
+  assert.ok(original.boostThrust > 0 && original.boostThrust < 1);
   const snapshot = encodeCheckpoint(original);
   const restored = decodeCheckpoint(snapshot);
   assert.equal(JSON.stringify(restored), JSON.stringify(original));
@@ -38,6 +39,17 @@ test('restoring a phase boundary preserves the deterministic state and the next 
     stepStage(restored, input, ground);
   }
   assert.equal(JSON.stringify(restored), JSON.stringify(original));
+});
+
+test('releasing boost after loading an older boosting checkpoint decelerates from sustained thrust', () => {
+  const save = JSON.parse(encodeCheckpoint(stateAt(7200, 'survivors', { boost: true })));
+  delete save.state.boostThrust;
+  save.state.boostTicks = 32;
+  save.state.speed = save.state.player.vz = 155;
+  const restored = decodeCheckpoint(JSON.stringify(save), ground);
+  stepStage(restored, {}, ground);
+  assert.ok(restored.speed < 155 && restored.speed > 150);
+  assert.equal(restored.boosting, false);
 });
 
 test('a checkpoint keeps previously earned Max HP and refreshes obsolete HP draft offers', () => {

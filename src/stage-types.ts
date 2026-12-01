@@ -414,6 +414,8 @@ export type StageState = {
   boost: number;
   boosting: boolean;
   boostTicks: number;
+  /** Engine output (0–1) while a Survivors boost builds or fades. */
+  boostThrust?: number;
   rearBombs: RearBomb[];
   flares: Flare[];
   flareHit: { until: number } | null;

@@ -1,9 +1,8 @@
-import { FLIGHT_FEEL } from './data/flight-feel.ts';
-import { BOOST_SPEED } from './flight.ts';
+import { FLIGHT_CAMERA, FLIGHT_FEEL } from './data/flight-feel.ts';
 import { clamp, STEP } from './stage-combat.ts';
 import type { StageState } from './stage-types.ts';
 
-type FlightSample = Pick<StageState, 'tick' | 'speed' | 'boosting' | 'boostTicks'>;
+type FlightSample = Pick<StageState, 'tick' | 'speed' | 'boosting' | 'boostTicks' | 'boostThrust'>;
 type Shock = keyof typeof FLIGHT_FEEL.shockSize;
 
 export function easedBoost(from: number, active: boolean, elapsed: number): number {
@@ -17,27 +16,23 @@ export function easedBoost(from: number, active: boolean, elapsed: number): numb
 
 export function cameraBank(roll: number, view: 'chase' | 'cockpit', phone: boolean, reducedMotion = false,
   spinning = false, cockpitHorizonLock = true): number {
-  if (reducedMotion) return 0;
-  const horizonLocked = view === 'cockpit' && cockpitHorizonLock;
-  // Keep the following view upright again when a complete barrel roll ends.
-  const follow = spinning && (phone || view === 'chase' || horizonLocked) ? Math.sin(roll) : roll;
-  const amount = view === 'chase' || horizonLocked ? follow * FLIGHT_FEEL.chaseBankScale : follow;
+  if (reducedMotion || view === 'chase' || cockpitHorizonLock) return 0;
+  if (!phone) return roll;
   const limit = FLIGHT_FEEL.phoneBankLimit;
-  return phone ? clamp(amount, -limit, limit) : amount;
+  return clamp(spinning ? Math.sin(roll) : roll, -limit, limit);
 }
 
 export function laggedYaw(previous: number, target: number, seconds: number): number {
   const angle = target - previous;
   const difference = Math.atan2(Math.sin(angle), Math.cos(angle));
-  const limit = FLIGHT_FEEL.chaseYawLimit;
-  return target - clamp(difference * Math.exp(-FLIGHT_FEEL.chaseYawRate * seconds), -limit, limit);
+  return target - difference * Math.exp(-FLIGHT_CAMERA.chase.yawRate * seconds);
 }
 
 export function shockEnvelope(amplitude: number, age: number): number {
   return age < 0 ? 0 : amplitude * Math.exp(-FLIGHT_FEEL.shockDecay * age);
 }
 
-export type FlightAttitudeSample = { altitude: number; pitch: number; climbRate: number; controlled: boolean; turn: number };
+export type FlightAttitudeSample = { altitude: number; pitch: number; climbRate: number; controlled: boolean };
 
 export class FlightMotion {
   boost = 0;
@@ -47,12 +42,7 @@ export class FlightMotion {
   followAlt = NaN;
   /** How far the chase camera looks up the sky (positive) or down at the ground, rad. */
   chaseTilt = 0;
-  headX = 0;
-  headY = 0;
-  private headVX = 0;
-  private headVY = 0;
   chaseYaw = 0;
-  chaseBank = 0;
   shake = 0;
   shakeVertical = 0;
   private lastTick = -1;
@@ -68,32 +58,30 @@ export class FlightMotion {
     this.shockAt = tick;
   }
 
-  advance(state: FlightSample, yaw: number, roll: number, spinning: boolean, phone: boolean, reducedMotion: boolean,
+  advance(state: FlightSample, yaw: number, reducedMotion: boolean,
     flight?: FlightAttitudeSample): void {
     const { tick, boosting, boostTicks, speed } = state;
     const delta = tick - this.lastTick;
-    const snap = this.lastTick < 0 || delta < 0;
+    const snap = this.lastTick < 0 || delta < 0 || delta > 60;
     const seconds = Math.max(0, delta) * STEP;
     this.lastTick = tick;
-    const targetBank = cameraBank(roll, 'chase', phone, reducedMotion, spinning);
-    const limit = FLIGHT_FEEL.phoneBankLimit;
     this.chaseYaw = snap || reducedMotion ? yaw : laggedYaw(this.chaseYaw, yaw, seconds);
-    const bank = snap || reducedMotion ? targetBank : targetBank + (this.chaseBank - targetBank)
-      * Math.exp(-FLIGHT_FEEL.chaseBankRate * seconds);
-    this.chaseBank = phone ? clamp(bank, -limit, limit) : bank;
     if (flight) this.advanceAttitude(flight, speed, seconds, snap || reducedMotion, reducedMotion);
 
     if (tick < this.shockAt) this.shockAmplitude = 0;
-    const { tremble, shockVertical } = FLIGHT_FEEL;
-    const time = tick * STEP;
+    const { shockVertical } = FLIGHT_FEEL;
     const shock = this.shockAtTick(tick) * clamp(this.shakeScale, 0, 1);
     const phase = (tick - this.shockAt) * STEP * FLIGHT_FEEL.shockRate;
 
+    this.shake = shock * Math.cos(phase);
+    this.shakeVertical = shockVertical.size * shock * Math.sin(phase * shockVertical.rate);
     if (reducedMotion) {
       this.boost = this.boostFrom = 0;
       this.boostGoal = false;
-      this.shake = shock * Math.cos(phase);
-      this.shakeVertical = shockVertical.size * shock * Math.sin(phase * shockVertical.rate);
+      return;
+    }
+    if (state.boostThrust !== undefined) {
+      this.boost = state.boostThrust;
       return;
     }
     if (snap || this.boostGoal !== boosting) {
@@ -102,15 +90,10 @@ export class FlightMotion {
       this.boostGoal = boosting;
     }
     this.boost = easedBoost(this.boostFrom, this.boostGoal, (tick - this.boostAt) * STEP);
-
-    const trembleSize = clamp(speed / BOOST_SPEED, 0, tremble.speedLimit) * tremble.size;
-    this.shake = trembleSize * Math.sin(time * tremble.rate) + shock * Math.cos(phase);
-    this.shakeVertical = tremble.sizeVertical * trembleSize * Math.sin(time * tremble.rateVertical)
-      + shockVertical.size * shock * Math.sin(phase * shockVertical.rate);
   }
 
   private advanceAttitude(flight: FlightAttitudeSample, speed: number, seconds: number, snap: boolean, still: boolean): void {
-    const { pitch, chaseAltitude, chaseTilt, head } = FLIGHT_FEEL;
+    const { pitch, chaseAltitude } = FLIGHT_FEEL;
     const target = flight.controlled ? flight.pitch : 0;
     const ease = (rate: number) => 1 - Math.exp(-rate * seconds);
     this.pitch = snap ? target : this.pitch + (target - this.pitch) * ease(pitch.rate);
@@ -124,20 +107,7 @@ export class FlightMotion {
       this.followAlt += (flight.altitude - this.followAlt)
         * ease(flight.controlled ? chaseAltitude.catchUp : chaseAltitude.maneuverCatchUp);
     }
-    this.chaseTilt = still ? 0 : chaseTilt.scale * Math.sin(this.pitch);
-    if (still || snap) {
-      this.headX = this.headY = this.headVX = this.headVY = 0;
-      return;
-    }
-    // The pilot's head rides a soft spring: it sinks in a climb and under thrust, lifts in a dive, leans into turns.
-    const lift = clamp(this.pitch / pitch.limit, -1, 1);
-    const goalX = clamp(flight.turn, -1, 1) * head.turnLean;
-    const goalY = -lift * head.climbSink - this.boost * head.boostSink;
-    const step = Math.min(seconds, 0.05);
-    this.headVX += ((goalX - this.headX) * head.stiffness - this.headVX * head.damping) * step;
-    this.headVY += ((goalY - this.headY) * head.stiffness - this.headVY * head.damping) * step;
-    this.headX = clamp(this.headX + this.headVX * step, -head.limit, head.limit);
-    this.headY = clamp(this.headY + this.headVY * step, -head.limit, head.limit);
+    this.chaseTilt = still ? 0 : FLIGHT_CAMERA.chase.pitchFollow * Math.sin(this.pitch);
   }
 
   private shockAtTick(tick: number): number {

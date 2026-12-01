@@ -112,8 +112,8 @@ test('the same replay has equal terminal hashes with flight effects on and off',
       if (!surface || !atmosphere || !motion || frame % 3 !== 0) continue;
       const p = state.player, roll = (state.roll ? rollAttitude(state.roll) : 0) - p.bank;
       const controlled = !state.roll && maneuverAllowsControl(state.maneuver);
-      motion.advance(state, p.yaw, roll, !!state.roll, false, false,
-        { altitude: p.altitude, pitch: p.pitch, climbRate: state.climbRate, controlled, turn: p.bank / 1.5 });
+      motion.advance(state, p.yaw, false,
+        { altitude: p.altitude, pitch: p.pitch, climbRate: state.climbRate, controlled });
       maxPitch = Math.max(maxPitch, Math.abs(motion.pitch));
       ship.position.set(p.x, p.altitude, -p.z);
       ship.rotation.set(controlled ? motion.pitch : 0, -p.yaw, roll, 'YXZ');

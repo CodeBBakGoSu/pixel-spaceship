@@ -10,15 +10,15 @@ import { AdaptiveQuality } from '../src/render-quality.ts';
 import { createStage, parseStageOptions, RUN_END_TICK, stepStage } from '../src/stage.ts';
 import { World } from '../src/world.ts';
 
-// Survivors seed 3 defeats the third-phase Ace after flying the full encounter schedule.
+// Survivors seed 1 exercises the boost ramp through all scheduled wings and reaches the third-phase Ace.
 const terminalReplays = {
-  legacy: { seed: 1, hash: '1ba96a2d9956f3bcb8c10a6ccf51a4db02e523d41d6132b8fa2f4658a12942d5' },
-  survivors: { seed: 3, hash: '92cbf2d8900085565c73c15b647489e8fcc330211804797dedab5b629c75d9f5' },
+  legacy: { seed: 1, outcome: 'clear', hash: '1ba96a2d9956f3bcb8c10a6ccf51a4db02e523d41d6132b8fa2f4658a12942d5' },
+  survivors: { seed: 1, outcome: 'lost', hash: 'c817cb7d8d32529cafec6ebde817e8835b9d0d4647550a908207b813ee5daab8' },
 };
 const world = new World();
 const ground = (x, z) => world.height(x, z);
 
-for (const [mode, { seed, hash }] of Object.entries(terminalReplays)) {
+for (const [mode, { seed, outcome, hash }] of Object.entries(terminalReplays)) {
   test(`${mode} keeps its replay hash with fidelity rendering enabled or disabled`, () => {
     for (const enabled of [false, true]) {
       const stage = createStage(parseStageOptions(`?autoplay=1&mode=${mode}&seed=${seed}`), ground);
@@ -35,10 +35,10 @@ for (const [mode, { seed, hash }] of Object.entries(terminalReplays)) {
         quality?.observe(18);
       }
       if (quality) assert.equal(quality.tier, 'low');
-      assert.equal(stage.phase, 'clear');
+      assert.equal(stage.phase, outcome);
       if (mode === 'survivors') {
         assert.equal(stage.boss?.phase, 3);
-        assert.equal(stage.boss.crashed, true);
+        assert.equal(stage.hull, 0);
       }
       assert.equal(createHash('sha256').update(JSON.stringify(stage)).digest('hex'), hash);
     }

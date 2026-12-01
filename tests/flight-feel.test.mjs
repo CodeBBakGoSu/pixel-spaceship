@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { cockpitFov, frameCockpit } from '../src/camera.ts';
+import { applyChasePitch, chaseDistance, chaseFov, cockpitFov, frameCockpit } from '../src/camera.ts';
 import { projectCameraContact } from '../src/contact-projection.ts';
 import { FLIGHT_CAMERA } from '../src/data/flight-feel.ts';
 import { TERRAIN_STREAM } from '../src/data/terrain-stream.ts';
@@ -35,13 +35,13 @@ test('the boost lens eases to full in 15 ticks and returns to level in 30 ticks'
   assert.equal(feel.easedBoost(0.45, false, 0), 0.45);
 });
 
-test('bank mapping damps cockpit roll by default while full roll can be opted back in', () => {
+test('chase and locked cockpit keep a level horizon while unlocked cockpit follows the bank', () => {
   const bank = -85 * degree;
-  close(feel.cameraBank(bank, 'cockpit', false), bank * 0.15);
+  close(feel.cameraBank(bank, 'cockpit', false), 0);
   close(feel.cameraBank(bank, 'cockpit', false, false, false, false), bank);
-  close(feel.cameraBank(bank, 'chase', false), bank * 0.15);
-  close(feel.cameraBank(Math.PI / 2, 'cockpit', false), Math.PI / 2 * 0.15);
-  close(feel.cameraBank(Math.PI / 2, 'cockpit', false, false, true), 0.15);
+  close(feel.cameraBank(bank, 'chase', false), 0);
+  close(feel.cameraBank(Math.PI / 2, 'cockpit', false), 0);
+  close(feel.cameraBank(Math.PI / 2, 'cockpit', false, false, true), 0);
   close(feel.cameraBank(Math.PI / 2, 'cockpit', false, false, true, false), Math.PI / 2);
   for (const view of ['cockpit', 'chase']) close(feel.cameraBank(bank, view, false, true), 0);
   close(feel.cameraBank(bank, 'cockpit', true, false, false, false), -25 * degree);
@@ -56,37 +56,34 @@ test('screen shake scales hit shock and reaches zero at the off setting', () => 
     const motion = new feel.FlightMotion();
     motion.shakeScale = scale;
     motion.shock('hit', 10);
-    motion.advance(sample, 0, 0, false, false, false);
+    motion.advance(sample, 0, false);
     close(motion.shake, expected);
   }
 });
 
 test('chase yaw crosses the signed angle boundary on the short arc', () => {
   const shortCrossing = feel.laggedYaw(179 * degree, -179 * degree, 1 / 60);
-  assert.ok(Math.abs(shortCrossing + 179 * degree) < 2 * degree);
+  const error = Math.atan2(Math.sin(shortCrossing + 179 * degree), Math.cos(shortCrossing + 179 * degree));
+  close(error, -2 * degree * Math.exp(-3.4 / 60));
   const hardTurn = feel.laggedYaw(0, 1.2, 1 / 60);
-  assert.ok(hardTurn < 1.2 && hardTurn >= 1.2 - 22 * degree - 1e-9);
+  close(hardTurn, 1.2 * (1 - Math.exp(-3.4 / 60)));
 });
 
-test('chase roll eases in and back out while a same-tick phone resize applies the camera cap', () => {
-  const motion = new feel.FlightMotion();
-  const stage = { tick: 0, speed: CRUISE_SPEED, boosting: false, boostTicks: 0 };
-  const bank = -85 * degree, chaseTarget = bank * 0.15;
-  motion.advance(stage, 0, 0, false, false, false);
-  stage.tick++;
-  motion.advance(stage, 0, bank, false, false, false);
-  assert.ok(motion.chaseBank < 0 && motion.chaseBank > chaseTarget);
-  stage.tick += 60;
-  motion.advance(stage, 0, bank, false, false, false);
-  close(motion.chaseBank, chaseTarget, 0.001);
-  motion.advance(stage, 0, bank, false, true, false);
-  close(motion.chaseBank, chaseTarget, 0.001);
-  stage.tick++;
-  motion.advance(stage, 0, 0, false, true, false);
-  assert.ok(motion.chaseBank > chaseTarget && motion.chaseBank < 0);
-  stage.tick += 60;
-  motion.advance(stage, 0, 0, false, true, false);
-  close(motion.chaseBank, 0, 0.001);
+test('the chase ship retains its apparent width through boost on desktop and portrait', () => {
+  const span = 18.4, length = 21.8;
+  for (const aspect of [16 / 9, 4 / 3, 390 / 844]) {
+    const base = chaseDistance(aspect, span, length);
+    if (aspect > 1) close(base, 2.6 * length);
+    for (const boost of [0, 0.5, 1]) {
+      const depth = base * (1 - 0.16 * boost);
+      const fov = chaseFov(aspect, span, depth);
+      const camera = new PerspectiveCamera(fov, aspect);
+      const left = new Vector3(-span / 2, 0, -depth).project(camera);
+      const right = new Vector3(span / 2, 0, -depth).project(camera);
+      close((right.x - left.x) / 2, 0.19);
+      assert.ok(fov <= 85 + 1e-9);
+    }
+  }
 });
 
 test('shake decays at 4.5/s and reduced motion keeps tremble off while shake scale stays explicit', () => {
@@ -95,17 +92,16 @@ test('shake decays at 4.5/s and reduced motion keeps tremble off while shake sca
   const stage = { tick: 90, speed: BOOST_SPEED, boosting: true, boostTicks: 30 };
   const original = { ...stage };
   motion.shock('parry', stage.tick);
-  motion.advance(stage, 0.6, -1.4, false, false, false);
+  motion.advance(stage, 0.6, false);
   assert.equal(motion.boost, 1);
   assert.ok(Math.hypot(motion.shake, motion.shakeVertical) > 0.02);
-  close(motion.chaseBank, -1.4 * 0.15);
   motion.shakeScale = 0;
-  motion.advance(stage, 0.6, -1.4, false, false, true);
-  assert.deepEqual([motion.boost, motion.shake, motion.shakeVertical, motion.chaseBank], [0, 0, 0, 0]);
+  motion.advance(stage, 0.6, true);
+  assert.deepEqual([motion.boost, motion.shake, motion.shakeVertical], [0, 0, 0]);
 
   const explicit = new feel.FlightMotion();
   explicit.shock('parry', stage.tick);
-  explicit.advance(stage, 0.6, -1.4, false, false, true);
+  explicit.advance(stage, 0.6, true);
   assert.equal(explicit.boost, 0);
   assert.ok(Math.abs(explicit.shake) > 0.5);
   assert.deepEqual(stage, original);
@@ -118,13 +114,13 @@ test('the zero pitch ladder follows the same far terrain plane beyond 60° bank'
       : cockpitLayout(width, height, safe, desktopLayout(width, height, safe).objective);
     const aspect = width / height;
     const camera = new PerspectiveCamera(60, aspect, 0.65, FLIGHT_CAMERA.far);
-    const cameraBank = feel.cameraBank(-player.bank, 'cockpit', phone);
-    const fov = cockpitFov(aspect, 0, 8);
+    const cameraBank = feel.cameraBank(-player.bank, 'cockpit', phone, false, false, false);
+    const fov = cockpitFov(aspect, 1);
     const depth = visibleHazeCutoff(TERRAIN_STREAM.fogNear, terrainFogFar(aspect, fov, 0, cameraBank, phone));
     // The near ridge is behind the camera. The far ridge lies beyond opaque haze.
     const ridgeTerrain = (_x, z) => z <= 0 || z >= TERRAIN_STREAM.chunkSize * 4 ? 120 : ground();
     const marks = frameCockpit(camera, player, { width, height, cockpit },
-      { cameraPitch: 0, cameraBank }, ridgeTerrain, depth, player.yaw, { widening: 8, pullback: 0, shake: 0 });
+      { cameraPitch: 0, cameraBank }, ridgeTerrain, depth, player.yaw, { boost: 1, shake: 0 });
     const zero = marks.find(mark => mark.angle === 0);
     assert.ok(zero && depth > camera.near && depth < camera.far);
     const left = new Vector3(-80, ground(), camera.position.z - depth).project(camera);
@@ -163,36 +159,51 @@ test('mirrored rear-camera roll presents the same horizon angle as the forward b
   close(slope, Math.tan(bank), 0.03);
 });
 
-test('the simulated pitch tilts the ship and camera while the chase camera carries measured altitude gain', () => {
+test('full climb keeps the chase horizon response below six degrees while the ship pitches normally', () => {
   const motion = new feel.FlightMotion();
   const stage = { tick: 0, speed: CRUISE_SPEED, boosting: false, boostTicks: 0 };
   const flight = { altitude: 110, pitch: 0, climbRate: 0, controlled: true, turn: 0 };
-  motion.advance(stage, 0, 0, false, false, false, flight);
+  motion.advance(stage, 0, false, flight);
   assert.deepEqual([motion.pitch, motion.followAlt, motion.chaseTilt], [0, 110, 0]);
   flight.pitch = 32 * degree;
   flight.climbRate = 40;
   for (let i = 0; i < 60; i++) {
     stage.tick++;
     flight.altitude += 40 / 60;
-    motion.advance(stage, 0, 0, false, false, false, flight);
+    motion.advance(stage, 0, false, flight);
   }
   close(motion.pitch, flight.pitch, 0.001);
-  assert.ok(motion.followAlt < flight.altitude - 2 && motion.followAlt > flight.altitude - 15);
-  assert.ok(motion.chaseTilt > 0.1);
-  assert.ok(motion.headY < 0);
-  motion.advance(stage, 0, 0, false, false, true, flight);
-  assert.deepEqual([motion.followAlt, motion.chaseTilt, motion.headX, motion.headY], [flight.altitude, 0, 0, 0]);
+  assert.ok(motion.followAlt < flight.altitude && motion.followAlt > flight.altitude - 10);
+  assert.ok(motion.chaseTilt > 0 && motion.chaseTilt < 6 * degree);
+  close(motion.shakeVertical, 0);
+  motion.advance(stage, 0, true, flight);
+  assert.deepEqual([motion.followAlt, motion.chaseTilt], [flight.altitude, 0]);
+});
+
+test('chase pitch moves the horizon vertically without spreading the coast or shifting the ship plane', () => {
+  const camera = new PerspectiveCamera(55, 16 / 9, 0.8, 2000);
+  const ship = new Vector3(0, 0, -60), coast = new Vector3(30, -8, -140);
+  const initialShip = ship.clone().project(camera), initialCoast = coast.clone().project(camera);
+  for (const tilt of [5 * degree, -6 * degree]) {
+    camera.updateProjectionMatrix();
+    applyChasePitch(camera, tilt, 60);
+    close(ship.clone().project(camera).y, initialShip.y);
+    const projected = coast.clone().project(camera);
+    close(projected.x, initialCoast.x);
+    assert.ok((projected.y - initialCoast.y) * tilt < 0);
+    assert.ok(projected.unproject(camera).distanceTo(coast) < 1e-8);
+  }
 });
 
 test('terrain-follow altitude changes leave a level skim nose and horizon', () => {
   const motion = new feel.FlightMotion();
   const stage = { tick: 0, speed: CRUISE_SPEED, boosting: false, boostTicks: 0 };
   const flight = { altitude: 48, pitch: 0, climbRate: 0, controlled: true, turn: 0 };
-  motion.advance(stage, 0, 0, false, false, false, flight);
+  motion.advance(stage, 0, false, flight);
   stage.tick++;
   flight.altitude += 1;
   flight.climbRate = 60;
-  motion.advance(stage, 0, 0, false, false, false, flight);
+  motion.advance(stage, 0, false, flight);
   assert.deepEqual([motion.pitch, motion.chaseTilt], [0, 0]);
   assert.ok(motion.followAlt > 48.6 && motion.followAlt < 49);
 });

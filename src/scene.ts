@@ -5,13 +5,14 @@ import {
   RingGeometry, Scene, TorusGeometry, Vector3, WebGLRenderer, WebGLRenderTarget,
   Vector4, type BufferGeometry, type Camera,
 } from 'three';
+import { OverheadFollow, overheadZoom, ViewTransition } from './view-transition.ts';
 import { WingVisuals } from './wing-visuals.ts';
 import type { WingCombatCue } from './hostile-events.ts';
 import { bakeVoxels } from '../proto/three/src/voxel-geometry.ts';
 import { crosswingTrail, CROSSWING_TRAIL_SEGMENTS } from './attack-trail.ts';
 import { batchBursts, gnatBursts } from './combat-feedback.ts';
 import { COMBAT_FEEDBACK } from './data/combat-feedback.ts';
-import { cockpitFov, frameCockpit, type PitchMark } from './camera.ts';
+import { applyChasePitch, chaseDistance, chaseFov, cockpitFov, frameCockpit, type PitchMark } from './camera.ts';
 import { chestDefinition } from './chests.ts';
 import { AEGIS_INNER_RADIUS, AEGIS_OUTER_RADIUS, AEGIS_VOLUME_OUTLINE, createAegisRingGeometry } from './aegis-volume-render.ts';
 import { projectCameraContact, type ContactProjection } from './contact-projection.ts';
@@ -37,7 +38,7 @@ import { FlightSurface } from './flight-surface.ts';
 import { HostileVisuals } from './hostile-visuals.ts';
 import type { CockpitLayout, HudLayout, PhoneLayout, Rect } from './layout.ts';
 import { hitWindow } from './loadout.ts';
-import { activeTrail, formerPursuer, MANEUVERS, maneuverAllowsControl, maneuverAttitude, maneuverViewYaw,
+import { activeTrail, formerPursuer, maneuverAllowsControl, maneuverAttitude, maneuverViewYaw,
   TRAIL_LINGER_TICKS, TRAIL_LIMIT, trailEnd } from './maneuvers.ts';
 import { enemyAirframe, gnatGeometry, playerAirframe } from './models.ts';
 import { aceAirframe } from './models-roster.ts';
@@ -60,7 +61,7 @@ import { jetShadowTexture, shadowOffset } from './shadow-shape.ts';
 import { makeSky } from './sky.ts';
 import { altitudeHaze, terrainFogFar, type World } from './world.ts';
 
-export const overheadZoom = (altitude: number): number => clamp((altitude - 20) / 90, 0.75, 1.4) ** 0.7;
+export { overheadZoom } from './view-transition.ts';
 
 const instanceRanges = new WeakMap<InstancedBufferAttribute, { start: number; count: number }>();
 
@@ -225,8 +226,10 @@ export class FlightScene {
   private lastMotionTick = -1;
   private boostLens = 0;
   private topZoom = 1;
-  private readonly cockpitPose = { cameraPitch: 0, fovPitch: 0, cameraBank: 0 };
-  private readonly cockpitLens = { widening: 0, pullback: 0, shake: 0, shakeVertical: 0 };
+  private readonly overheadFollow = new OverheadFollow();
+  private readonly viewTransition = new ViewTransition();
+  private readonly cockpitPose = { cameraPitch: 0, cameraBank: 0 };
+  private readonly cockpitLens = { boost: 0, shake: 0, shakeVertical: 0 };
   private readonly flightView = {
     fov: 0, setback: 0, streaks: 0, shake: 0, boost: 0, sink: 0, shipBank: 0, cameraBank: 0, rearBank: 0, yawLag: 0,
     cloudFlash: 0, trailSegments: 0, wakeMarks: 0, clearance: 0,
@@ -238,6 +241,9 @@ export class FlightScene {
   private framing: Framing = { width: 0, height: 0, phone: null, cockpit: null };
   private readonly voxelMaterial = new MeshBasicMaterial({ vertexColors: true });
   private readonly ship = new Mesh(bakeAirframe(playerAirframe(false)), this.voxelMaterial.clone());
+  private readonly chaseHullSize = new Vector3();
+  private chaseLift = 0;
+  private chasePoseTick = -Infinity;
   private readonly weaponMounts = new WeaponMounts(this.ship);
   private readonly bodyShimmer = new Mesh(new TorusGeometry(1, 0.032, 4, 24),
     new MeshBasicMaterial({ color: 0xabf4ff, transparent: true, depthWrite: false }));
@@ -316,6 +322,8 @@ export class FlightScene {
       this.gnats = makeGnatBatch(false, 200);
       this.airframeLods[2] = airframeLod(this.gnats, () => gnatGeometry(true));
     }
+    this.ship.geometry.computeBoundingBox();
+    this.ship.geometry.boundingBox!.getSize(this.chaseHullSize).multiplyScalar(FLIGHT_CAMERA.chase.shipScale);
     this.world = world;
     this.quality = new AdaptiveQuality(options.quality ?? DEFAULT_QUALITY);
     this.comparisonScale = options.comparisonScale;
@@ -430,6 +438,16 @@ export class FlightScene {
 
   get renderQuality(): RenderQuality { return this.quality.tier; }
   get projectileTraceCount(): number { return this.shotTraces.count; }
+
+  get isFlatView(): boolean {
+    return this.camera === this.top && (this.reducedMotion.matches || !this.feelEnabled);
+  }
+  get cockpitWeight(): number { return this.viewTransition.cockpitWeight; }
+  get viewChangeProgress(): number { return this.viewTransition.progress; }
+  get screenHeading(): number {
+    const right = this.camera.matrixWorld.elements;
+    return Math.atan2(right[2], right[0]);
+  }
 
   get contextLost(): boolean { return this.renderer.getContext().isContextLost(); }
 
@@ -667,13 +685,13 @@ export class FlightScene {
     this.write(this.shadows, index, gx, gz, this.ground(gx, gz) + 0.9, yaw, sx, 1, sz);
   }
 
-  private updateCamera(state: StageState, yaw: number, ignitionShake: number): PitchMark[] {
+  private updateCamera(state: StageState, yaw: number): PitchMark[] {
     const { width, height, phone } = this.framing;
     const p = state.player, feel = this.feelEnabled;
     const aspect = width / Math.max(1, height);
     const lens = this.boostLens;
     const view = this.flightView;
-    const shake = feel ? this.motion.shake : ignitionShake;
+    const shake = feel ? this.motion.shake : 0;
     const shakeVertical = feel ? this.motion.shakeVertical : 0;
     view.shake = state.view === 'overhead' ? 0 : shake;
     view.boost = lens;
@@ -696,26 +714,20 @@ export class FlightScene {
       this.fog.far = (phone ? TERRAIN_STREAM.phone : TERRAIN_STREAM.desktop).fogFar;
       const top = FLIGHT_CAMERA.top;
       const halfHeight = Math.max(top.minHeight, (phone ? top.phoneHalfWidth : top.desktopHalfWidth) / aspect) * this.topZoom;
-      const center = phone ? phone.shipY / height : 0.57;
-      const z = p.z + (center * 2 - 1) * halfHeight;
-      this.top.left = -halfHeight * aspect;
-      this.top.right = halfHeight * aspect;
-      this.top.top = halfHeight;
-      this.top.bottom = -halfHeight;
-      this.top.position.set(p.x, 290, -z);
-      this.top.lookAt(p.x, 0, -z);
-      this.top.updateProjectionMatrix();
+      const flat = this.reducedMotion.matches || !feel;
+      const altitude = Number.isFinite(this.motion.followAlt) ? this.motion.followAlt : p.altitude;
+      const centerOffset = phone ? (phone.shipY / height * 2 - 1) * halfHeight : 0;
+      this.overheadFollow.frame(this.top, p, altitude, aspect, halfHeight, centerOffset, flat);
       this.camera = this.top;
     } else if (state.view === 'cockpit') {
       this.camera = this.cockpit;
-      const { cameraPitch: pitch, fovPitch, cameraBank: bank } = this.cockpitPose;
+      const { cameraPitch: pitch, cameraBank: bank } = this.cockpitPose;
       const cockpitLens = this.cockpitLens;
-      const widening = cockpitLens.widening = (feel ? FLIGHT_FEEL.cockpitWidening : 4) * lens;
-      const pullback = cockpitLens.pullback = 0.5 * lens;
-      cockpitLens.shake = shake + (feel ? this.motion.headX : 0);
-      cockpitLens.shakeVertical = shakeVertical + (feel ? this.motion.headY : 0);
-      view.fov = cockpitFov(aspect, fovPitch, widening);
-      view.setback = pullback;
+      cockpitLens.boost = lens;
+      cockpitLens.shake = shake;
+      cockpitLens.shakeVertical = shakeVertical;
+      view.fov = cockpitFov(aspect, lens);
+      view.setback = 0;
       view.cameraBank = bank;
       this.fog.far = terrainFogFar(aspect, view.fov, pitch, bank, !!phone, p.altitude);
       const visibleDepth = visibleHazeCutoff(this.fog.near, this.fog.far, feel);
@@ -723,44 +735,33 @@ export class FlightScene {
     } else {
       const camera = this.chase;
       const field = phone?.playfield;
-      const m = state.maneuver;
-      const motion = m ? Math.sin(Math.PI * m.elapsed / MANEUVERS[m.kind].ticks) : 0;
       const chase = FLIGHT_CAMERA.chase;
-      const retreat = m ? chase.maneuverRetreat[m.kind] : 0;
-      const lift = m?.kind === 'split-s' ? 11 : m?.kind === 'immelmann' ? 8 : 0;
-      const baseSetback = chase.setback + Math.max(0, 1 - aspect) * chase.portraitSetback;
-      view.setback = (feel ? -baseSetback * FLIGHT_FEEL.chaseCloser : 8) * lens;
-      view.sink = feel ? FLIGHT_FEEL.chaseSink * lens : 0;
-      const setback = baseSetback + motion * retreat + view.setback;
-      const elevation = 15 + motion * lift - view.sink;
-      const lookHeight = 1 + (m?.kind === 'immelmann' || m?.kind === 'split-s' ? this.cockpitPose.cameraPitch * 48 : 0);
-      const center = field ? (field.y + field.height * 0.39) / height : 0.43;
-      const shift = clamp(center, 0.29, 0.64);
-      const widening = (feel ? FLIGHT_FEEL.chaseWidening : 10) * lens;
-      camera.fov = view.fov = Math.max(60, 2 * Math.atan(Math.tan(16 * Math.PI / 180) / aspect) * 180 / Math.PI) + widening;
-      view.cameraBank = feel ? this.motion.chaseBank : 0;
-      camera.setViewOffset(width, height, 0, Math.round(height * (0.5 - shift)), width, height);
+      const baseDistance = chaseDistance(aspect, this.chaseHullSize.x, this.chaseHullSize.z);
+      const distance = baseDistance * (1 - chase.boostCloser * lens);
+      const setback = distance * Math.cos(chase.elevation);
       const followYaw = feel ? this.motion.chaseYaw : yaw;
       const fx = Math.sin(followYaw), fz = Math.cos(followYaw);
-      const eyeX = p.x + fz * shake, eyeZ = p.z - fx * shake;
-      // The camera trails the ship's climb a little and tilts with its path: up the sky in a climb, down at the ground in a dive.
-      const tilt = feel ? this.motion.chaseTilt : 0, tilting = FLIGHT_FEEL.chaseTilt;
-      const followAlt = feel && Number.isFinite(this.motion.followAlt) ? this.motion.followAlt : p.altitude;
-      const eyeY = followAlt + shakeVertical;
-      const x = eyeX - fx * setback, z = eyeZ - fz * setback;
-      const desiredY = eyeY + elevation - setback * Math.sin(tilt) * tilting.drop;
-      const y = chaseEyeHeight(this.ground, x, z, desiredY);
-      const aimDistance = chase.lookAhead + setback;
-      let aimAltitude = eyeY + lookHeight + Math.tan(tilt) * aimDistance * tilting.aim;
-      if (y > desiredY + 1e-6) {
-        // Keep the ship inside the flight viewport as the camera rises over an obstacle.
-        const pitchDelta = Math.atan2(eyeY - y, setback) + Math.atan2(desiredY - eyeY, setback);
-        aimAltitude = y + Math.tan(Math.atan2(aimAltitude - desiredY, aimDistance) + pitchDelta) * aimDistance;
-      }
-      this.fog.far = terrainFogFar(aspect, camera.fov, Math.atan2(aimAltitude - y, aimDistance), view.cameraBank, !!phone, p.altitude);
+      const centerX = p.x + fz * shake, centerZ = p.z - fx * shake;
+      const centerY = (feel && Number.isFinite(this.motion.followAlt) ? this.motion.followAlt : p.altitude) + shakeVertical;
+      const x = centerX - fx * setback, z = centerZ - fz * setback;
+      const nominalY = centerY + distance * Math.sin(chase.elevation);
+      const requiredLift = chaseEyeHeight(this.ground, x, z, nominalY) - nominalY;
+      const elapsed = (state.tick - this.chasePoseTick) * STEP;
+      // Clear a ridge immediately, then settle back to the aircraft without a drop at the far edge.
+      this.chaseLift = elapsed < 0 || elapsed > 1 ? requiredLift
+        : Math.max(requiredLift, requiredLift + (this.chaseLift - requiredLift) * Math.exp(-7 * elapsed));
+      this.chasePoseTick = state.tick;
+      const y = nominalY + this.chaseLift;
+      const screenY = 0.64 - 0.03 * lens;
+      const anchor = field ? (field.y + field.height * screenY) / height : screenY;
+      view.setback = distance - baseDistance;
+      view.sink = view.cameraBank = 0;
+      camera.fov = view.fov = chaseFov(aspect, this.chaseHullSize.x, distance);
+      camera.setViewOffset(width, height, 0, Math.round(height * (0.5 - anchor)), width, height);
+      if (feel) applyChasePitch(camera, this.motion.chaseTilt, Math.hypot(setback, y - centerY));
+      this.fog.far = terrainFogFar(aspect, view.fov, Math.atan2(centerY - y, setback), 0, !!phone, p.altitude);
       camera.position.set(x, y, -z);
-      camera.lookAt(eyeX + fx * chase.lookAhead, aimAltitude, -(eyeZ + fz * chase.lookAhead));
-      if (view.cameraBank) camera.rotateZ(view.cameraBank);
+      camera.lookAt(centerX, centerY, -centerZ);
       view.yawLag = yaw - followYaw;
       this.camera = camera;
     }
@@ -822,12 +823,12 @@ export class FlightScene {
     const boss = subject === 'boss', vehicle = boss ? state.boss : state.player;
     if (!vehicle) return null;
     const mesh = boss ? this.rosterVisuals.ace : this.ship;
-    const alt = state.view === 'overhead' ? TOP_FLIGHT + (boss ? 1 : 3) : 'alt' in vehicle ? vehicle.alt : vehicle.altitude;
+    const alt = this.isFlatView ? TOP_FLIGHT + (boss ? 1 : 3) : 'alt' in vehicle ? vehicle.alt : vehicle.altitude;
     const point = this.project({ x: vehicle.x, z: vehicle.z, alt });
     if (!point) return null;
     const depth = -this.vector.set(vehicle.x, alt, -vehicle.z).applyMatrix4(this.camera.matrixWorldInverse).z;
     const scale = this.framing.height * this.camera.projectionMatrix.elements[5] / 2;
-    const radius = (mesh.geometry.boundingSphere?.radius ?? 0) * mesh.scale.x * scale / (this.camera === this.top ? 1 : depth);
+    const radius = (mesh.geometry.boundingSphere?.radius ?? 0) * mesh.scale.x * scale / (this.camera.projectionMatrix.elements[15] - this.camera.projectionMatrix.elements[11] * depth);
     return { ...point, radius };
   }
 
@@ -837,11 +838,12 @@ export class FlightScene {
   }
 
   private updatePlayer(state: StageState, attitude: ReturnType<typeof maneuverAttitude> | null): void {
-    const p = state.player, flat = state.view === 'overhead';
-    const chase = state.view === 'chase', external = flat || chase;
+    const p = state.player, flat = this.isFlatView;
+    const external = this.cockpitWeight < 0.52 && this.camera.position.distanceToSquared(
+      this.vector.set(p.x, p.altitude, -p.z)) > this.chaseHullSize.lengthSq() * 0.25;
     this.ship.visible = this.fixture !== 'roster-sheet' && external && (state.invulnerability <= 0 || shieldFlash(state.tick));
     this.ship.position.set(p.x, flat ? TOP_FLIGHT + 3 : p.altitude, -p.z);
-    this.ship.scale.setScalar(chase ? 0.9 : 1);
+    this.ship.scale.setScalar(flat ? 1 : FLIGHT_CAMERA.chase.shipScale);
     const climbPitch = flat || state.roll || !maneuverAllowsControl(state.maneuver) ? 0
       : this.feelEnabled ? this.motion.pitch : p.pitch;
     const bank = attitude?.roll ?? (flat && !this.feelEnabled ? 0 : -p.bank);
@@ -962,8 +964,8 @@ export class FlightScene {
   }
 
   private updateWorld(state: StageState, view: StageState['view'] | 'rear'): void {
-    const p = state.player, flat = view === 'overhead';
-    const chase = view === 'chase', external = flat || chase;
+    const p = state.player, flat = view === 'overhead' && this.isFlatView;
+    const chase = view === 'chase', external = view === 'overhead' || chase;
     const castShadows = this.feelEnabled || !flat;
     const trail = activeTrail(state);
     this.drawTrail(state, trail, flat, external);
@@ -1216,14 +1218,14 @@ export class FlightScene {
       pose.inverted = Math.cos(pose.roll) < 0;
       attitude = pose;
     }
-    this.cockpitPose.cameraPitch = this.cockpitPose.fovPitch = attitude?.cameraPitch ?? 0;
-    let ignitionShake = 0, rearBank = 0;
+    this.cockpitPose.cameraPitch = attitude?.cameraPitch ?? 0;
+    let rearBank = 0;
     if (this.feelEnabled) {
       const spinning = !!state.roll;
       this.noteBlasts(state);
       const p = state.player, controlled = !state.roll && maneuverAllowsControl(state.maneuver);
-      this.motion.advance(state, yaw, spinning ? this.rollPose.roll : bank, spinning, phone, reduceMotion,
-        { altitude: p.altitude, pitch: p.pitch, climbRate: state.climbRate, controlled, turn: p.bank / 1.5 });
+      this.motion.advance(state, yaw, reduceMotion,
+        { altitude: p.altitude, pitch: p.pitch, climbRate: state.climbRate, controlled });
       if (!attitude) this.cockpitPose.cameraPitch = this.motion.pitch;
       this.boostLens = this.motion.boost;
       const attitudeBank = attitude?.cameraBank ?? bank;
@@ -1235,18 +1237,19 @@ export class FlightScene {
       if (delta < 0 || reduceMotion) this.boostLens = 0;
       const target = reduceMotion ? 0 : Number(state.boosting);
       this.boostLens += (target - this.boostLens) * (1 - Math.exp(-ticks / (target ? 4.5 : 8)));
-      const ignition = state.boostTicks;
-      if (!reduceMotion && ignition > 0 && ignition <= 8) ignitionShake = Math.sin(ignition * 1.8) * (9 - ignition) * 0.028;
-      this.cockpitPose.cameraBank = attitude?.cameraBank ?? 0;
+      this.cockpitPose.cameraBank = cameraBank(attitude?.cameraBank ?? bank, 'cockpit', phone, reduceMotion,
+        !!state.roll, this.cockpitHorizonLock);
     }
     const terrainWasPending = this.terrain.pending;
     if (this.terrain.lookMaterial) this.terrain.lookMaterial.time.value = state.tick * STEP;
     const terrainBuilt = this.terrain.update(state.player.x, state.player.z, phone, state.worldSites);
     const terrainSettled = (terrainWasPending || terrainBuilt > 0) && !this.terrain.pending;
-    // Overhead: lower flight zooms in on the ground, higher flight takes in more of it.
-    const zoomGoal = this.feelEnabled ? overheadZoom(state.player.altitude) : 1;
+    const resetCamera = delta < 0 || delta > 60;
+    this.overheadFollow.advance(yaw, this.boostLens, ticks * STEP, resetCamera, reduceMotion);
+    const zoomGoal = this.feelEnabled && !reduceMotion ? overheadZoom(state.player.altitude) : 1;
     this.topZoom = delta < 0 || delta > 60 ? zoomGoal : this.topZoom + (zoomGoal - this.topZoom) * (1 - Math.exp(-3 * ticks * STEP));
-    const ladder = this.updateCamera(state, yaw, ignitionShake);
+    const ladder = this.updateCamera(state, yaw);
+    this.camera = this.viewTransition.update(state.view, this.camera, state.player, state.tick, reduceMotion || resetCamera);
     const view = this.flightView;
     view.streaks = this.atmosphere.update(this.fixture !== 'roster-sheet' && this.camera instanceof PerspectiveCamera ? this.camera : null,
       state, ticks, reduceMotion, this.boostLens, phone, this.fixture);
@@ -1254,7 +1257,7 @@ export class FlightScene {
     this.updatePlayer(state, attitude);
     const surface = this.surface;
     if (surface && this.fixture !== 'roster-sheet') {
-      const plane = state.view === 'overhead' ? TOP_FLIGHT + 1 : undefined;
+      const plane = this.isFlatView ? TOP_FLIGHT + 1 : undefined;
       surface.update(state, this.ship, this.camera, plane, ticks, this.boostLens, phone, this.fixture);
       view.trailSegments = surface.trailSegments;
       view.wakeMarks = surface.wakeMarks;
@@ -1262,13 +1265,13 @@ export class FlightScene {
     }
     this.updateWorld(state, state.view);
     const hostileColorsChanged = this.hostileVisuals.update(state);
-    this.hostileVisuals.setView(this.target.height, state.view === 'overhead' ? TOP_FLIGHT + 6 : undefined);
+    this.hostileVisuals.setView(this.target.height, this.isFlatView ? TOP_FLIGHT + 6 : undefined);
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
     this.drawRearView(state, rearDanger, hostileColorsChanged || terrainSettled, rearBank, rearPursuit);
     this.post?.prepare(this.renderer, this.boostLens, view.cloudFlash, state.tick);
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.screen, this.screenCamera);
-    return ladder;
+    return this.viewChangeProgress < 1 ? [] : ladder;
   }
 }

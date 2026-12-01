@@ -282,9 +282,9 @@ export class HostileFeedback {
     c.globalAlpha = 1;
   }
 
-  private drawHit(c: Context, area: Rect, state: StageState, x: number, y: number, offset: number, age: number): void {
+  private drawHit(c: Context, area: Rect, screenHeading: number, x: number, y: number, offset: number, age: number): void {
     c.globalAlpha = Math.min(1, (HIT_POPUP_MS - age) / 190);
-    const angle = hitDirection(state.view, state.player.yaw, this.hitX, this.hitZ, this.hitAltitude);
+    const angle = hitDirection(screenHeading, this.hitX, this.hitZ, this.hitAltitude);
     c.save();
     c.translate(x + Math.sin(angle) * offset, y - Math.cos(angle) * offset);
     c.rotate(angle);
@@ -333,7 +333,8 @@ export class HostileFeedback {
     drawChip(c, area, this.shieldLabel, x, labelY, '#a9fff1', '#62c3c6', this.shieldIcon);
   }
 
-  update(state: StageState, t: Translate, anchor: Anchor | null, mirror: Readonly<Rect> | null, now: number): void {
+  update(state: StageState, t: Translate, anchor: Anchor | null, mirror: Readonly<Rect> | null,
+    screenHeading: number, now: number): void {
     const cockpit = this.cockpit, area = cockpit?.aiming ?? this.field;
     const hitAge = now - this.hitAt;
     const playing = state.phase === 'playing' && !state.paused;
@@ -375,7 +376,7 @@ export class HostileFeedback {
       const overMirror = mirror && x + clearance > mirror.x && x - clearance < right(mirror)
         && y + clearance > mirror.y && y - clearance < bottom(mirror);
       const hitY = overMirror ? Math.min(bottom(area) - yPad, bottom(mirror) + clearance) : y;
-      this.drawHit(c, area, state, x, hitY, offset, hitAge);
+      this.drawHit(c, area, screenHeading, x, hitY, offset, hitAge);
     }
     if (playing && this.grazing.opacity(now) > 0) this.drawGraze(c, area, x - 31, y + 23, now);
     if (cockpit && hitAge < WARNING_MS) {

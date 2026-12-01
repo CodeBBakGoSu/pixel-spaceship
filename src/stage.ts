@@ -1,4 +1,4 @@
-import { advanceBank, advanceBankDrive, advanceBankDrop, advancePitch, bankThrustFactor, bankYawRate, boostAirspeed,
+import { advanceBank, advanceBankDrive, advanceBankDrop, advanceBoostThrust, advancePitch, bankThrustFactor, bankYawRate, boostAirspeed,
   CRUISE_SPEED, pitchLimitScale, pitchSpeedFactor, pitchVerticalSpeed, playerFlightSpeeds } from './flight.ts';
 import { fixedBand, SKIM, skimAltitude } from './bands.ts';
 import { gnatBursts } from './combat-feedback.ts';
@@ -500,6 +500,10 @@ function fly(state: StageState, input: StageInput, ground: Ground, grace: boolea
   const agility = buffTuning(state, 'vector-thrusters')?.agilityScale ?? 1;
   state.boosting = boostHeld && state.boost > 0;
   state.boostTicks = state.boosting ? (priorBoost ? state.boostTicks + 1 : 1) : 0;
+  if (state.run && (state.boosting || priorBoost || state.boostThrust)) {
+    // A staged boost fixture can start at full thrust before the first simulated input.
+    state.boostThrust = advanceBoostThrust(state.boostThrust ?? Number(priorBoost), state.boosting, STEP);
+  }
   if (maneuver?.kind !== 'j-turn') state.boost = clamp(state.boost + (boostHeld ? -0.5 : 0.35 * agility) * STEP, 0, 1);
   const climb = clamp(input.climb ?? 0, -1, 1);
   let altitude = p.altitude + (p.bankDrop ?? 0);
@@ -540,7 +544,13 @@ function fly(state: StageState, input: StageInput, ground: Ground, grace: boolea
       const command = climb * pitchLimitScale(climb, p.altitude, floor, ceiling);
       p.pitch = advancePitch(p.pitch, command, STEP);
     }
-    const thrust = state.boosting ? boostAirspeed(state.boostTicks, speeds) : speeds.cruise * (1 + turnExitBurst(state));
+    let thrust = speeds.cruise * (1 + turnExitBurst(state));
+    if (state.run) {
+      const boosted = speeds.cruise + (speeds.boost - speeds.cruise) * (state.boostThrust ?? 0);
+      thrust = Math.max(thrust, boosted);
+    } else if (state.boosting) {
+      thrust = boostAirspeed(state.boostTicks);
+    }
     state.speed = thrust * bankThrustFactor(p.bank, turn);
     if (!maneuver && !roll) state.speed *= pitchSpeedFactor(p.pitch);
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);

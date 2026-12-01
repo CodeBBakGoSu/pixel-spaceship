@@ -31,11 +31,11 @@ test('the cockpit boost lens widens the view while projecting the same scenery a
   const player = { x: 0, z: -85, altitude: 110, yaw: 0, bank: 0 };
   const ground = () => 35, far = 500;
   frameCockpit(camera, player, { width, height, cockpit }, null, ground, far);
-  const normalZ = camera.position.z;
+  const normalZ = camera.position.z, cruiseFocal = camera.getFocalLength();
   const marks = frameCockpit(camera, player, { width, height, cockpit }, null, ground, far, player.yaw,
-    { widening: 4, pullback: 1.4, shake: 0.18 });
-  assert.equal(camera.fov, 64);
-  assert.ok(camera.position.z > normalZ && camera.position.x > 0);
+    { boost: 1, shake: 0.18 });
+  assert.ok(Math.abs(camera.getFocalLength() / cruiseFocal - 0.9) < 1e-8);
+  assert.ok(camera.position.z === normalZ && camera.position.x > 0);
   const terrain = new Vector3(0, 35, camera.position.z - far).project(camera);
   const horizonY = (1 - terrain.y) * height / 2;
   const mark = marks.find(line => line.angle === 0);

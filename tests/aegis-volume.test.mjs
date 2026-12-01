@@ -80,9 +80,9 @@ test('mobile Aegis visibility samples use the rendered inner, outer, upper, and 
 
 test('overhead Aegis occlusion samples follow the flattened rendered outline', () => {
   const flatAltitude = 154.5;
-  assert.equal(aegisOutlineAltitude('overhead', 82, -4, flatAltitude), flatAltitude);
-  assert.equal(aegisOutlineAltitude('overhead', 82, 4, flatAltitude), flatAltitude);
-  assert.equal(aegisOutlineAltitude('chase', 82, 4, flatAltitude), 86);
+  assert.equal(aegisOutlineAltitude(true, 82, -4, flatAltitude), flatAltitude);
+  assert.equal(aegisOutlineAltitude(true, 82, 4, flatAltitude), flatAltitude);
+  assert.equal(aegisOutlineAltitude(false, 82, 4, flatAltitude), 86);
   assert.equal(shouldShowAegisCue({ view: 'overhead', touch: true, hasSlot: true, hasEvolution: true,
     phase: 'playing', paused: false, outlineObscured: true }), true);
 });

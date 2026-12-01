@@ -21,6 +21,14 @@ function aircraft(s, kind, x, z) {
   return enemy;
 }
 
+test('an east contact moves to the top edge as the overhead camera turns east', () => {
+  const s = sortie();
+  s.view = 'overhead';
+  const focus = { point: { x: s.player.x + 50, z: s.player.z } };
+  assert.equal(wingBearing(s, focus, 0), Math.PI / 2);
+  assert.equal(wingBearing(s, focus, Math.PI / 2), 0);
+});
+
 test('chase indicates one committed attack from the rear quarter and follows its real counter window', () => {
   const s = sortie();
   const charger = aircraft(s, 'twin-chaser', -20, -50);

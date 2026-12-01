@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
-import { BOOST_IGNITION_TICKS } from '../src/flight.ts';
 import { makeEnemy } from '../src/stage-enemies.ts';
 import {
   acquireAndFire, advanceAutoOrdnance, advanceFlares, advanceRearBombs, advanceShots, HIT_WINDOW,
@@ -45,7 +44,7 @@ test('Survivors starts at 100 hull and applies rounded, minimum-one damage after
   assert.equal(legacy.hull, 8 - 2.6);
 });
 
-test('movement upgrades raise level-flight cruise, boost ignition, and sustained boost', () => {
+test('movement upgrades scale actual airspeed along the same smooth boost curve', () => {
   for (const stacks of [0, 3]) {
     const state = start();
     state.run.statLevels['stat-spd'] = stacks;
@@ -53,10 +52,22 @@ test('movement upgrades raise level-flight cruise, boost ignition, and sustained
     stepStage(state, {}, ground);
     assert.equal(state.speed, 88 * scale);
     assert.ok(Math.abs(state.player.vz - state.speed) < 1e-9);
+    for (let tick = 1; tick <= 60; tick++) {
+      const z = state.player.z;
+      stepStage(state, { boost: true }, ground);
+      const expected = 88 * scale * (1 + 0.8 * (1 - Math.exp(-5 * tick / 60)));
+      assert.ok(Math.abs(state.speed - expected) < 1e-8);
+      assert.ok(Math.abs((state.player.z - z) * 60 - expected) < 1e-8);
+    }
+    const held = state.speed;
+    for (let tick = 1; tick <= 15; tick++) {
+      stepStage(state, {}, ground);
+      const expected = 88 * scale + (held - 88 * scale) * Math.exp(-2.4 * tick / 60);
+      assert.ok(Math.abs(state.speed - expected) < 1e-8);
+    }
+    const coasting = state.speed;
     stepStage(state, { boost: true }, ground);
-    assert.equal(state.speed, 172 * scale);
-    for (let tick = 1; tick < BOOST_IGNITION_TICKS; tick++) stepStage(state, { boost: true }, ground);
-    assert.equal(state.speed, 155 * scale);
+    assert.ok(state.speed > coasting && state.speed < held);
   }
 });
 

@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GrazePopup, hitDirection } from '../src/hostile-feedback-state.ts';
 
-test('TOP damage bearings stay north-up while chase and cockpit follow the player heading', () => {
+test('damage bearings follow the rendered heading including a partially turned camera', () => {
   const east = Math.PI / 2;
-  assert.equal(hitDirection('overhead', east, 30, 0, 0), east);
-  assert.equal(hitDirection('chase', east, 30, 0, 0), 0);
-  assert.equal(hitDirection('cockpit', east, 0, 40, 0), -east);
-  assert.equal(hitDirection('cockpit', 0, 0, -40, 0), Math.PI);
-  assert.equal(hitDirection('cockpit', east, 0, 0, 20), 0);
-  assert.equal(hitDirection('chase', east, 0, 0, -20), Math.PI);
+  assert.equal(hitDirection(0, 30, 0, 0), east);
+  assert.equal(hitDirection(east / 2, 30, 0, 0), east / 2);
+  assert.equal(hitDirection(east, 30, 0, 0), 0);
+  assert.equal(hitDirection(east, 0, 40, 0), -east);
+  assert.equal(hitDirection(0, 0, -40, 0), Math.PI);
+  assert.equal(hitDirection(east, 0, 0, 20), 0);
+  assert.equal(hitDirection(east, 0, 0, -20), Math.PI);
 });
 
 test('grazes within 150 ms refresh together without losing their count', () => {

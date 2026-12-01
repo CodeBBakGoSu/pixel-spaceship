@@ -56,7 +56,7 @@ import { FlightScene, OVERHEAD_EFFECT_PLANE_ALTITUDE } from './scene.ts';
 import { sortieVfxMode } from './sortie-vfx.ts';
 import { activeAce, bossTick, parseStageOptions, stepStage } from './stage.ts';
 import { clamp, inBand, MAX_ALTITUDE, STEP,
-  TICKS_PER_SECOND, WIPE_DURATION } from './stage-combat.ts';
+  TICKS_PER_SECOND } from './stage-combat.ts';
 import type { AceTell, ChestReward, DraftId, Effect, ManeuverKind, Outcome, StageInput } from './stage-types.ts';
 import { World } from './world.ts';
 import { BANDS, canCueAltitude } from './bands.ts';
@@ -101,7 +101,6 @@ const touchRoll = $<HTMLButtonElement>('#touch-roll');
 const stick = $('#stick'), knob = $('#stick-knob');
 const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-lang]')];
 const safeProbe = $('#safe-area-probe');
-const wipe = $('#view-wipe');
 const rearBombMarker = $('#rear-bomb-marker');
 const rearDangerCue = $('#rear-danger-cue');
 const rearViewCue = $('#rear-view-cue');
@@ -256,7 +255,6 @@ try {
 
 const keys = new Set<string>();
 const flightChord = new FlightChord();
-const steeringKeys = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 let touch = false, phone: PhoneLayout | null = null, cockpit: CockpitLayout | null = null;
 let hud: HudLayout, layoutView: Segment | null = null;
 let safe: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -282,7 +280,7 @@ let pendingFlightInputs: TimedAction<PendingFlightInput>[] = [];
 let requestedSpace: TimedAction<ManeuverPress> | undefined;
 let stickId: number | null = null;
 let loopPointer: { id: number; press: ManeuverPress } | null = null;
-let stickX = 0, stickY = 0, mouseX = 0, mouseY = 0, mouseActive = false;
+let stickX = 0, stickY = 0;
 let touchBoost = false;
 let previousTime = 0, carry = 0, fps = 60, lastRenderCadenceTick = -1, lastRenderPhase = '';
 const REVERSAL_HITSTOP_MS = 60;
@@ -304,7 +302,7 @@ const aceVisualEvents: CombatEvents = { aceTellFired(tell) {
 const combatEvents: CombatEvents | undefined = effectsEnabled ? {
   wingCue(cue) {
     scene?.wingCombatCue(cue);
-    audio.wing?.cue(cue, state, maneuverViewYaw(state));
+    audio.wing?.cue(cue, state, flightScreenHeading());
   },
   muzzle(shot, shape, x, z, alt) {
     const age = primingBullets ? query.has('shape') ? 3 : 10 : 0;
@@ -351,7 +349,7 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
     }
     if (id !== undefined && position && tick !== undefined) {
       const heavy = !!armored || kind === 'bomber' || elite;
-      if (state.run) audio.wing?.defeat(id, position, tick, formationId, heavy, state, maneuverViewYaw(state));
+      if (state.run) audio.wing?.defeat(id, position, tick, formationId, heavy, state, flightScreenHeading());
       scene?.recordEnemyDefeat({ id, tick, position, formationId, armored: heavy, kind, yaw });
     }
   },
@@ -613,7 +611,7 @@ function aegisOutlineObscured(): boolean {
   for (const offset of AEGIS_VOLUME_CUE_OFFSETS) {
     point.x = state.player.x + offset.x;
     point.z = state.player.z + offset.z;
-    point.alt = aegisOutlineAltitude(state.view, state.player.altitude, offset.alt, OVERHEAD_EFFECT_PLANE_ALTITUDE);
+    point.alt = aegisOutlineAltitude(scene.isFlatView, state.player.altitude, offset.alt, OVERHEAD_EFFECT_PLANE_ALTITUDE);
     scene.projectContact(point, projected);
     if (screenPointObscured(projected, viewport, obstacles)) return true;
   }
@@ -916,7 +914,7 @@ function resetTouch(): void {
   stickId = null;
   loopPointer = null;
   stickX = stickY = 0;
-  mouseActive = touchBoost = false;
+  touchBoost = false;
   knob.style.transform = '';
   for (const button of touchControls.querySelectorAll('.held')) button.classList.remove('held');
 }
@@ -1146,7 +1144,6 @@ window.addEventListener('keydown', event => {
     return;
   }
   keys.add(code);
-  if (steeringKeys.has(code)) mouseActive = false;
   if (!event.repeat && event.key === '?' && (guide || state.phase === 'title' || state.paused)) {
     event.preventDefault();
     if (guide) closeGuide(false);
@@ -1309,15 +1306,6 @@ canvas.addEventListener('webglcontextrestored', () => {
   }
 });
 
-function steerMouse(event: PointerEvent): void {
-  if (event.pointerType === 'touch' || menuKey !== 'playing') return;
-  mouseX = clamp(event.clientX * 2 / innerWidth - 1, -1, 1);
-  mouseY = clamp(1 - event.clientY * 2 / innerHeight, -1, 1);
-  mouseActive = true;
-}
-canvas.addEventListener('pointermove', steerMouse);
-canvas.addEventListener('pointerleave', () => { mouseActive = false; });
-
 function steerStick(event: PointerEvent): void {
   if (event.pointerId !== stickId) return;
   const r = stick.getBoundingClientRect();
@@ -1327,7 +1315,7 @@ function steerStick(event: PointerEvent): void {
   knob.style.transform = `translate(${stickX * travel}px, ${-stickY * travel}px)`;
 }
 stick.addEventListener('pointerdown', event => {
-  if (stickId !== null) return;
+  if (event.pointerType === 'mouse' || stickId !== null) return;
   event.preventDefault();
   stickId = event.pointerId;
   stick.setPointerCapture(event.pointerId);
@@ -1410,8 +1398,8 @@ function flightInput(): StageInput {
   const pad = navigator.getGamepads?.()[0];
   const axis = (amount = 0) => Math.abs(amount) >= 0.15 ? amount : 0;
   const keyboard = keyboardAxes();
-  const turn = keyboard.turn + stickX + (mouseActive ? axis(mouseX) : 0) + axis(pad?.axes[0]);
-  const climb = keyboard.climb + stickY + (mouseActive ? axis(mouseY) : 0) - axis(pad?.axes[1]);
+  const turn = keyboard.turn + stickX + axis(pad?.axes[0]);
+  const climb = keyboard.climb + stickY - axis(pad?.axes[1]);
   return {
     turn, climb,
     boost: touchBoost || keys.has('ShiftLeft') || keys.has('ShiftRight'),
@@ -1520,10 +1508,14 @@ function advance(tickTime: number): void {
   }
 }
 
+function flightScreenHeading(): number {
+  return scene?.screenHeading ?? (state.view === 'overhead' ? 0 : maneuverViewYaw(state));
+}
+
 function updateWingDisplay(yaw: number): void {
   if (wingFocus && scene) {
     const point = wingFocus.point;
-    scene.projectContact(state.view === 'overhead' ? { ...point, alt: OVERHEAD_EFFECT_PLANE_ALTITUDE } : point, projectedWing);
+    scene.projectContact(scene.isFlatView ? { ...point, alt: OVERHEAD_EFFECT_PLANE_ALTITUDE } : point, projectedWing);
   }
   const top = hud.objective.y + hud.objective.height + 5;
   const field = cockpit?.aiming ?? phone?.playfield ?? {
@@ -1630,17 +1622,19 @@ function render(now: number): boolean {
   }
   const audioActive = graphics.canAdvance && effectsEnabled && !document.hidden && !guide && state.phase === 'playing' && !state.paused;
   wingFocus = scene && !guide && !rosterSheet ? selectWingFocus(state, wingFocus?.group) : null;
-  audio.updateWingFocus(state, audioActive ? wingFocus : null, yaw);
-  updateWingDisplay(yaw);
+  const screenHeading = flightScreenHeading();
+  audio.updateWingFocus(state, audioActive ? wingFocus : null, screenHeading);
+  updateWingDisplay(screenHeading);
   if (scene) audio.updateFlight(state, scene.speedFeel.boost, scene.speedFeel.clearance, scene.cloudPass, audioActive);
   updateAceLockAndRebaseFlightClock(audioActive);
   updateHud(readout);
   updateManeuverCue();
   updateRearBombMarker();
   updateRearViewCue(readout);
-  const progress = 1 - state.wipe / WIPE_DURATION;
-  wipe.hidden = state.wipe <= 0;
-  if (!wipe.hidden) wipe.style.top = `${progress * 100}%`;
+  if (scene) {
+    cockpitLayer.hidden = scene.cockpitWeight === 0;
+    cockpitLayer.style.opacity = String(scene.cockpitWeight);
+  }
   const p = state.player;
   const lookahead = Math.max(27, state.speed * 0.68);
   const clearance = p.altitude - Math.max(ground(p.x, p.z), ground(p.x + Math.sin(p.yaw) * lookahead, p.z + Math.cos(p.yaw) * lookahead));
@@ -1683,7 +1677,7 @@ function render(now: number): boolean {
     if (scene && feedback.needsAnchor(state, cueTime || now)) {
       feedbackTarget.x = p.x;
       feedbackTarget.z = p.z;
-      feedbackTarget.alt = state.view === 'overhead' ? 155 : p.altitude;
+      feedbackTarget.alt = scene.isFlatView ? 155 : p.altitude;
       scene.projectContact(feedbackTarget, projectedShip);
       if (projectedShip.depth > 0.05) feedbackAnchor = projectedShip;
     }
@@ -1841,7 +1835,8 @@ function animate(now: number): void {
       lastRenderPhase = state.phase;
     }
   }
-  if (effectsEnabled) feedback.update(state, t, feedbackAnchor, scene?.cockpitMirror ?? scene?.rearView ?? null, cueTime || now);
+  if (effectsEnabled) feedback.update(state, t, feedbackAnchor, scene?.cockpitMirror ?? scene?.rearView ?? null,
+    flightScreenHeading(), cueTime || now);
   if (impactLayers && state.phase === 'playing' && !state.paused && !guide && !document.hidden) audio.playImpacts(impactLayers);
   drawDamageFeedback(now);
   if (scene && !guide && !rosterSheet) drawAceLocks(damageContext, state, scene, cockpit?.aiming ?? phone?.playfield, aceFireCue);

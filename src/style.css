@@ -21,7 +21,7 @@
   pointer-events: none;
 }
 *{box-sizing:border-box}html,body,.experience{width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.experience{position:relative;isolation:isolate;background:#101827;touch-action:none}
-#screen{position:absolute;inset:0;display:block;width:100%;height:100%}#screen{image-rendering:pixelated;touch-action:none;cursor:crosshair}.screen-shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(5,10,19,.32),transparent 19%,transparent 79%,rgba(5,10,19,.15))}
+#screen{position:absolute;inset:0;display:block;width:100%;height:100%}#screen{image-rendering:pixelated;touch-action:none}.screen-shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(5,10,19,.32),transparent 19%,transparent 79%,rgba(5,10,19,.15))}
 .hud {
   position: absolute;
   left: var(--hud-x);
@@ -477,14 +477,6 @@ button:focus-visible { outline: 2px solid #bceff0; outline-offset: 2px; }
 .experience.phone-layout .status-view strong { min-width: 51px; }
 .experience.phone-layout .status-view time { font-size: 11px; }
 
-#view-wipe {
-  position: absolute;
-  inset-inline: 0;
-  height: 14px;
-  pointer-events: none;
-  transform: translateY(-50%);
-  background: repeating-linear-gradient(0deg, #bdf6f3a0 0 1px, #111f2cb0 1px 4px);
-}
 
 .flight-message { z-index: 1; }
 .roster-sheet :is(.flight-message, #scene-cue, #nav-radar, .alt-ruler) { visibility: hidden; }

@@ -18,8 +18,8 @@ export function createAegisRingGeometry(boundaryRadius: number): TorusGeometry {
   return new TorusGeometry(boundaryRadius, AEGIS_RING_TUBE_RADIUS, 8, 40).rotateX(-Math.PI / 2);
 }
 
-export function aegisOutlineAltitude(view: string, playerAltitude: number, offset: number, flatAltitude: number): number {
-  return view === 'overhead' ? flatAltitude : playerAltitude + offset;
+export function aegisOutlineAltitude(flat: boolean, playerAltitude: number, offset: number, flatAltitude: number): number {
+  return flat ? flatAltitude : playerAltitude + offset;
 }
 
 export function shouldShowAegisCue(options: {

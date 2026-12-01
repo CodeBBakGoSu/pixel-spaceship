@@ -62,6 +62,7 @@ test('boosted vertical speed caps at 70 m/s in both directions even with Vector 
     for (const level of [0, 3]) {
       const state = createStage(parseStageOptions('?mode=survivors&t=0&seed=23'), lowGround);
       state.run.buffLevels['vector-thrusters'] = level;
+      for (let i = 0; i < 60; i++) stepStage(state, { boost: true }, lowGround);
       state.player.pitch = radians(angle);
       stepStage(state, { climb, boost: true }, lowGround);
       close(state.climbRate, climb * 70);

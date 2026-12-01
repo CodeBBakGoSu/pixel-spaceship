@@ -13,19 +13,26 @@ export const TURN_RATE = 1.95;
 export const BOOST_TURN_RATE = 2.3;
 
 const LEGACY_FLIGHT_SPEEDS = { cruise: CRUISE_SPEED, boost: BOOST_SPEED, ignition: BOOST_IGNITION_SPEED };
-const SURVIVOR_FLIGHT_SPEEDS = { cruise: 88, boost: 155, ignition: 172 };
+const SURVIVOR_CRUISE_SPEED = 88;
+const SURVIVOR_FLIGHT_SPEEDS = { cruise: SURVIVOR_CRUISE_SPEED, boost: SURVIVOR_CRUISE_SPEED * 1.8 };
 
 export function playerFlightSpeeds(run: RunProgression | null) {
   if (!run) return LEGACY_FLIGHT_SPEEDS;
   const { spd } = runStats(run);
   if (spd === 1) return SURVIVOR_FLIGHT_SPEEDS;
-  const { cruise, boost, ignition } = SURVIVOR_FLIGHT_SPEEDS;
-  return { cruise: cruise * spd, boost: boost * spd, ignition: ignition * spd };
+  const { cruise, boost } = SURVIVOR_FLIGHT_SPEEDS;
+  return { cruise: cruise * spd, boost: boost * spd };
 }
 
 export function boostAirspeed(ticks: number, speeds = LEGACY_FLIGHT_SPEEDS): number {
   const surge = 1 - clamp((ticks - 1) / (BOOST_IGNITION_TICKS - 1), 0, 1);
   return speeds.boost + surge * (speeds.ignition - speeds.boost);
+}
+
+export function advanceBoostThrust(current: number, boosting: boolean, dt: number): number {
+  const rate = boosting ? 5 : 2.4;
+  const thrust = current + (Number(boosting) - current) * -Math.expm1(-rate * dt);
+  return !boosting && thrust < 0.0005 ? 0 : thrust;
 }
 
 export function advancePitch(current: number, climb: number, dt: number): number {

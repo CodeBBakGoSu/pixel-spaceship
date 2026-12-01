@@ -2,6 +2,7 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import type { CockpitLayout } from './layout.ts';
 import { clamp } from './stage-combat.ts';
 import type { Ground, StageState } from './stage-types.ts';
+import { FLIGHT_CAMERA } from './data/flight-feel.ts';
 import { terrainElevation } from './terrain-horizon.ts';
 
 export type Segment = 'overhead' | 'chase' | 'cockpit';
@@ -9,14 +10,37 @@ export type Point = { x: number; y: number };
 export type Line = { from: Point; to: Point };
 export type PitchMark = { angle: number; left: Line[]; right: Line[] };
 type CockpitFraming = { width: number; height: number; cockpit: CockpitLayout | null };
-type CockpitAttitude = { cameraPitch: number; cameraBank: number; fovPitch?: number };
-type CockpitLens = { widening: number; pullback: number; shake: number; shakeVertical?: number };
+type CockpitAttitude = { cameraPitch: number; cameraBank: number };
+type CockpitLens = { boost: number; shake: number; shakeVertical?: number };
 
 const WORLD_UP = new Vector3(0, 1, 0);
 
-export function cockpitFov(aspect: number, pitch: number, widening = 0): number {
-  const minimum = 2 * Math.atan(Math.tan(20 * Math.PI / 180) / aspect) * 180 / Math.PI;
-  return Math.max(60 + Math.abs(pitch) * 18, minimum) + widening;
+export function chaseDistance(aspect: number, span: number, length: number): number {
+  const chase = FLIGHT_CAMERA.chase;
+  // In portrait, back up enough to keep the same composition without a fisheye lens.
+  const portraitDistance = span / (2 * aspect * chase.screenWidth * Math.tan(chase.maxVerticalFov * Math.PI / 360));
+  return Math.max(length * chase.distanceInLengths, portraitDistance / (1 - chase.boostCloser));
+}
+
+export function chaseFov(aspect: number, span: number, distance: number): number {
+  return 2 * Math.atan(span / (2 * distance * aspect * FLIGHT_CAMERA.chase.screenWidth)) * 180 / Math.PI;
+}
+
+// Apply after setting the lens. Shift the horizon vertically while keeping the ship's
+// depth plane fixed: in screen space the shift is proportional to (1 - shipDepth / depth).
+export function applyChasePitch(camera: PerspectiveCamera, pitch: number, shipDepth: number): void {
+  if (pitch === 0) return;
+  const projection = camera.projectionMatrix;
+  const offset = projection.elements[5] * Math.tan(pitch);
+  projection.elements[9] += offset;
+  projection.elements[13] += offset * shipDepth;
+  camera.projectionMatrixInverse.copy(projection).invert();
+}
+
+export function cockpitFov(aspect: number, boost = 0): number {
+  // Keep the horizon inside the usable glass above our instrument panel on wide displays.
+  const cruiseFocal = Math.min(0.6 * aspect, 0.5 / Math.tan(Math.PI / 6));
+  return Math.min(85, 2 * Math.atan(0.5 / (cruiseFocal * (1 - 0.1 * boost))) * 180 / Math.PI);
 }
 
 export function frameCockpit(camera: PerspectiveCamera, player: StageState['player'], frame: CockpitFraming,
@@ -27,13 +51,13 @@ export function frameCockpit(camera: PerspectiveCamera, player: StageState['play
   const bankCos = Math.cos(bank);
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
   const center = cockpit ? (cockpit.aiming.y + cockpit.aiming.height * 0.48) / height : 0.45;
-  camera.fov = cockpitFov(width / height, attitude?.fovPitch ?? pitch, lens?.widening);
+  camera.fov = cockpitFov(width / height, lens?.boost);
   // Keep the projection anchored to the cockpit glass. Pitch-dependent view-offset
   // correction made the fixed reticle slide across the world while the player aimed.
   const shift = clamp(center, 0.29, 0.64);
   const viewOffset = Math.round(height * (0.5 - shift));
   camera.setViewOffset(width, height, 0, viewOffset, width, height);
-  const reach = 5 - (lens?.pullback ?? 0), shake = lens?.shake ?? 0;
+  const reach = 5, shake = lens?.shake ?? 0;
   camera.position.set(player.x + fx * reach + fz * shake, player.altitude + 2.7 + (lens?.shakeVertical ?? 0),
     -(player.z + fz * reach - fx * shake));
   camera.lookAt(camera.position.x + fx * 100, camera.position.y + Math.tan(pitch) * 100, camera.position.z - fz * 100);

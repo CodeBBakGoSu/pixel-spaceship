@@ -1,11 +1,9 @@
-import type { Segment } from './camera.ts';
-
 const GRAZE_POPUP_MS = 480;
 const GRAZE_POPUP_INTERVAL_MS = 150;
 
-export function hitDirection(view: Segment, yaw: number, dx: number, dz: number, altitudeDelta: number): number {
+export function hitDirection(screenHeading: number, dx: number, dz: number, altitudeDelta: number): number {
   if (Math.abs(dx) + Math.abs(dz) < 0.01) return altitudeDelta < 0 ? Math.PI : 0;
-  return Math.atan2(dx, dz) - (view === 'overhead' ? 0 : yaw);
+  return Math.atan2(dx, dz) - screenHeading;
 }
 
 export class GrazePopup {
