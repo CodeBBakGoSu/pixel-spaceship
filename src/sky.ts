@@ -1,14 +1,17 @@
-import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, type Camera } from 'three';
+import { Color, Mesh, PlaneGeometry, ShaderMaterial } from 'three';
 import { SKY } from './data/palette.ts';
 
-// The sky as a dome that follows the camera: haze at the horizon, then stepped bands up to a deep zenith,
-// dithered at each step like the stepped distance haze. Render-only.
+// Draw world directions at infinity. The chase lens has a depth-dependent pitch offset:
+// projecting a nearby sky mesh would swing the colour bands opposite the distant horizon.
 const VERTEX = /* glsl */`
   varying vec3 direction;
   void main() {
-    direction = normalize((modelMatrix * vec4(position, 0.0)).xyz);
-    vec4 clip = projectionMatrix * viewMatrix * vec4((modelMatrix * vec4(position, 1.0)).xyz, 1.0);
-    gl_Position = clip.xyww;
+    // Solve clip.xy / clip.w for a view-space direction with z = -1 and w = 0.
+    // Orthographic rays are parallel; intermediate view projections use the same formula.
+    vec2 scale = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+    vec2 ray = (projectionMatrix[2].xy - position.xy * projectionMatrix[2][3]) / scale;
+    direction = vec3(ray, -1.0) * mat3(viewMatrix);
+    gl_Position = vec4(position.xy, 1.0, 1.0);
   }
 `;
 
@@ -27,7 +30,7 @@ const FRAGMENT = /* glsl */`
       : i < 15.0 ? 13.0 : 5.0;
   }
   void main() {
-    float rise = clamp(asin(clamp(direction.y, -1.0, 1.0)) / span, 0.0, 1.0);
+    float rise = clamp(asin(clamp(normalize(direction).y, -1.0, 1.0)) / span, 0.0, 1.0);
     float bands = ${SKY.bands.toFixed(1)};
     float level = rise * (bands - 1.0);
     float band = floor(level) + step((bayer(gl_FragCoord.xy) + 0.5) / 16.0, fract(level));
@@ -38,7 +41,7 @@ const FRAGMENT = /* glsl */`
   }
 `;
 
-export function makeSky(): Mesh<SphereGeometry, ShaderMaterial> {
+export function makeSky(): Mesh<PlaneGeometry, ShaderMaterial> {
   const material = new ShaderMaterial({
     uniforms: {
       horizon: { value: new Color(SKY.horizon) },
@@ -47,16 +50,11 @@ export function makeSky(): Mesh<SphereGeometry, ShaderMaterial> {
       span: { value: SKY.span },
     },
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
-    side: BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
+    depthWrite: false, depthTest: false, fog: false, toneMapped: false,
   });
-  const sky = new Mesh(new SphereGeometry(1, 24, 12), material);
-  sky.name = 'Sky dome';
+  const sky = new Mesh(new PlaneGeometry(2, 2), material);
+  sky.name = 'Sky';
   sky.renderOrder = -1000;
   sky.frustumCulled = false;
-  sky.onBeforeRender = (_renderer, _scene, camera: Camera) => {
-    sky.position.copy(camera.position);
-    sky.scale.setScalar(10);
-    sky.updateMatrixWorld();
-  };
   return sky;
 }

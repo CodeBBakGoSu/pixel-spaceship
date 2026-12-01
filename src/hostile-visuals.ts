@@ -78,8 +78,11 @@ function glyphBatch(data: InstancedInterleavedBuffer, topPlane: IUniform<number>
         bool top = topPlane >= 0.0;
         vec3 center = vec3(glyphCenter.x, top ? topPlane : glyphCenter.y, glyphCenter.z);
         vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
-        float depth = max(1.0, -mvPosition.z);
-        float pixel = 2.0 * (top ? 1.0 : depth) / (bufferHeight * projectionMatrix[1][1]);
+        vec4 clipCenter = projectionMatrix * mvPosition;
+        float clipW = max(0.00001, clipCenter.w);
+        vec2 lensScale = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+        // Real-altitude TOP is orthographic; in a view transition w can be between both lens models.
+        float pixel = 2.0 * clipW / (bufferHeight * lensScale.y);
         float radius = clamp(glyphStyle.z, pixel * (glyphStyle.w > 0.85 ? 2.2 : 0.9), pixel * 12.0);
         local = position.xy * 1.52;
         vec2 offset = local;
@@ -87,14 +90,15 @@ function glyphBatch(data: InstancedInterleavedBuffer, topPlane: IUniform<number>
         bool missile = glyphStyle.x > 3.5;
         if ((glyphStyle.x > 0.5 && glyphStyle.x < 1.5) || missile) {
           vec3 course = mat3(modelViewMatrix) * vec3(glyphMotion.x, 0.0, -glyphMotion.y);
-          vec2 axis = course.xy;
-          if (!top) axis += mvPosition.xy * course.z / depth;
+          vec4 clipCourse = projectionMatrix * vec4(course, 0.0);
+          vec2 axis = (clipCourse.xy - clipCenter.xy * (clipCourse.w / clipW)) / lensScale;
           // End-on needles retain a narrow silhouette even at the center of the view.
           axis = dot(axis, axis) > max(0.001, 0.018 * dot(course, course))
             ? normalize(axis) : vec2(0.8, 0.6);
           offset = axis * (local.x * (missile ? 2.3 : 1.72)) + vec2(-axis.y, axis.x) * (local.y * (missile ? 0.75 : 0.63));
         }
-        gl_Position = projectionMatrix * vec4(mvPosition.xy + radius * offset, mvPosition.zw);
+        gl_Position = clipCenter;
+        gl_Position.xy += lensScale * radius * offset;
         style = glyphStyle.xyw;
         #include <fog_vertex>
       }
