@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "nodes": [
+    {
+      "id": "aster-wing-game-design",
+      "type": "document",
+      "title": "ASTER WING 게임 기획서",
+      "description": "현재 개발판의 출격 흐름, 비행과 전투, 성장, 화면과 사운드, 플레이테스트 기준을 담은 메인 기획서",
+      "data": {
+        "documentId": "aster-wing-game-design"
+      }
+    }
+  ],
+  "edges": [],
+  "id": "585a28e2-cefd-48a7-9645-1097be244ae7"
+}

@@ -82,9 +82,9 @@ test('survivor state hashes repeat with the same seed and input stream', () => {
 
 const SURVIVOR_REPLAY_OUTCOMES = {
   1: 'lost',
-  3: 'clear',
+  3: 'lost',
   11: 'lost',
-  27: 'clear',
+  27: 'lost',
   42: 'lost',
   128: 'lost',
   2026: 'clear',

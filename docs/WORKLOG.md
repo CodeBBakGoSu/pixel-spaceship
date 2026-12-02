@@ -12,6 +12,7 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 6. Keep determinism: render-only changes must keep replay hashes identical; gameplay changes update golden hashes on purpose and re-run `npm run sim -- --profile skilled|average|weak --seeds 100`.
 
 ## Current state
+- `dev1.3`은 `dev1.2`에서 이어진 `survivor-threat-wings`의 `ff0d458`을 기준으로 한다. [10분 출격 변경과 검증](SURVIVOR_THREAT_WINGS.md)과 [OhMyGame 기획서](../canvas/documents/aster-wing-game-design.md)를 함께 보관한다.
 - `dev1.2-ui-balance`의 `c3c8d4b`에서 생존자 난이도 2차 조정을 마쳤다. 격납고 강화 없이 데스크톱 Heat 0에서 100시드씩 돌려 숙련 59%, 평균 16%, 초보 0%가 Ace를 격파했다. [개편 사양과 검증 결과](UI_BALANCE_OVERHAUL.md#final-zero-hangar-benchmark)
 - 평균 첫 진화 중앙값은 4:00이며, 5:00까지 진화한 출격은 17회에서 63회로 늘었다. 같은 30시드에서 중급 격납고 강화는 평균 조종사의 클리어를 3회에서 8회로 늘렸다. [격납고 비교](UI_BALANCE_OVERHAUL.md#mid-tier-hangar-probe)
 - [한국어 위키](wiki/README.md): 공개판·개발판·실험을 구분하는 진입점. 아래 수치와 작업 번호는 각 기준 커밋 당시 기록이며, 계획 작업 #7(스웜)은 GitHub PR #7(Ace 회피)과 다르다.
@@ -27,6 +28,12 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 
 ## Log
 
+### 2026-12-02 KST · Codex · `dev1.3` (`ff0d458` 기준)
+
+- 서바이버 HUD·난이도, 10분 편대전, 복셀 기체와 전투음, 카메라·부스트·입력 조정, 탑뷰 적탄과 하늘색 수정을 묶었다.
+- OhMyGame 보드와 기획서, [초기 전투 검토 프롬프트](GOAL-opening-combat.ko.md), Three.js 스킬 10종을 함께 정리했다. 이 브랜치에서 실행하는 게임 코드는 기준 커밋과 동일하다.
+- 프로덕션 빌드와 캔버스 문서·보드 연결 확인을 마쳤다. Node 22 x64 전체 검사에서 확인한 이전 부스트 기준 4건을 갱신했고, 관련 테스트 36개가 재검사를 통과했다.
+
 ### 2026-11-27 KST · 비행기게임봇 (Codex) · `dev1.2-ui-balance` (`c3c8d4b9183065bdd7bbef2bcd855b8d60b66b8f`)
 
 - Ace와 일반 적 탄이 플레이어 속도와 탄의 비행 시간을 반영하도록 조준을 고쳤다. 정예와 중간보스의 공격을 강화했다. 최대 HP 카드는 두 장까지 받고, 첫 진화 상자는 4:00부터 조건을 채우면 진화할 수 있다.
@@ -39,6 +46,19 @@ Owner: 홍기현. Current bots: **비행기게임봇** (Grok Bot) and **데븐 �
 - 테스트 824/824와 빌드를 통과했다. Chromium에서 데스크톱 1280×720, 세로 모바일 390×844, 혼합 강화 카드와 보스 체력 표시를 확인했다.
 - 100시드씩 재검증한 Ace 격파는 숙련 100회, 평균 100회, 초보 99회다. XP와 Ace 발사 간격을 한 차례 조정했다. 평균의 5:00 이내 첫 진화는 17회다. [측정 결과](UI_BALANCE_OVERHAUL.md#balance-verification)
 - 로컬 구현과 검증을 마쳤다. 다음에는 실제 조작으로 5:00 진화와 Ace 교전을 확인한다. [미리보기](http://100.92.76.1:5185)
+
+### 2026-11-27 KST · Codex · `dev1.2` (HP 100과 경험치 바)
+- 기본 출격 HP 100, 일반 적탄 30, 일반 충돌 40, Sting 접촉 10, Ace 탄 75를 적용했다. 회복·강화 수치와 기존 이어하기를 새 단위로 옮겼다.
+- 무기 출력 카드를 제거하고 XP 막대를 화면 위쪽으로 옮겼다. 브라우저에서 일반 적탄 피격, 카드 선택 후 레벨업, 데스크톱·모바일 세로 XP 바를 확인했다. 빌드와 캔버스 검사 통과.
+- 변경한 Survivors 리플레이는 같은 시드에서 결과가 반복되고 HP·Ace·시간 판정이 일치하는지 재검증했다. 레거시 리플레이 해시 1건은 변경 전과 같은 값으로 실패했다.
+
+### 2026-11-27 KST · Codex · `dev1.2` (마우스 조종과 기획서 개정)
+- 마우스 이동으로 기체를 조종하는 입력과 안내를 제거했다. [메인 기획서](../canvas/documents/aster-wing-game-design.md)에 뱀서류 출격 난이도, HP·XP HUD, 무기 성장 이펙트 개편 방향을 추가했다.
+- Ask Browser에서 마우스 이동 전후의 고도, 키보드 반전, 터치 시점 전환을 확인했다. 빌드와 캔버스 검사 통과. 전체 테스트 796개 중 791개 통과했고 나머지 리플레이 5개는 변경 전 `3f9ecaf`에서 같은 결과를 확인했다.
+
+### 2026-11-27 KST · Codex · `dev1.2` (`3f9ecaf` 기준)
+- 현행 출격 규칙을 정리한 [ASTER WING 게임 기획서](../canvas/documents/aster-wing-game-design.md)를 OhMyGame 캔버스 메인 문서와 보드에 등록했다.
+- 검증 완료. 캔버스 검사 통과, 메인 문서와 보드 노드 연결 확인, 기획서의 로컬 링크 37개 확인.
 
 ### 2026-11-26 KST · 데븐 봇 · `devin/1764185000-cockpit-stability` (`f0677e5`, review fixes `d95f7c1`/`7fa351d`/`46c7c79`/`899b1b2`)
 - 콕핏 기본 롤을 chase와 같은 15% 지평선 고정으로 바꾸고 1:1 롤 복귀 체크박스를 추가했다. tremble/head bob/FOV pumping을 줄이고 pitch에 따라 view offset이 흔들리던 보정을 제거했다.

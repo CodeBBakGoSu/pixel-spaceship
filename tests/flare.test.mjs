@@ -33,8 +33,11 @@ test('a volley ejects four fanned rank-seven flares aft and inherits the faster 
   const cruise = empty(7), boosted = empty(7);
   cruise.player.yaw = boosted.player.yaw = Math.PI / 5;
   const fx = Math.sin(cruise.player.yaw), fz = Math.cos(cruise.player.yaw);
-  run(cruise, 1);
-  run(boosted, 1, { boost: true });
+  // Let boost build before comparing the launch momentum of the two volleys.
+  const spoolTicks = 15;
+  for (const state of [cruise, boosted]) state.weaponFireAt.phoenix = state.tick + spoolTicks;
+  run(cruise, spoolTicks);
+  run(boosted, spoolTicks, { boost: true });
   assert.equal(cruise.flares?.length, 4);
   assert.equal(boosted.flares?.length, 4);
   const spread = cruise.flares.map(flare => flare.vx * fz - flare.vz * fx);

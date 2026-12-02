@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "boards": [
+    {
+      "id": "585a28e2-cefd-48a7-9645-1097be244ae7",
+      "name": "Untitled"
+    }
+  ],
+  "documents": [
+    {
+      "id": "aster-wing-game-design",
+      "title": "ASTER WING 게임 기획서"
+    }
+  ],
+  "mainDocumentId": "aster-wing-game-design"
+}
