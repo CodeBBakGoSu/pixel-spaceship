@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WEAPONS } from '../src/data/items.ts';
+import { survivorEnemyHull } from '../src/enemy-kinds.ts';
 import { GNAT, PHASES, SWARM_CAPS, gnatVariantAt } from '../src/data/phases.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { advanceEnemies, makeGnat, spawnEscortGnats } from '../src/stage-enemies.ts';
@@ -11,7 +12,7 @@ const ground = () => 35;
 const start = (mode = 'survivors') => createStage(parseStageOptions(`?mode=${mode}&t=0`), ground);
 
 test('each phase replaces the designated shares of standard Gnats', () => {
-  const shares = [[0, 0], [0, 0], [0, 10], [0, 10], [15, 10], [15, 10], [25, 15], [25, 15], [25, 20], [25, 20]];
+  const shares = [[0, 0], [0, 5], [5, 12], [8, 12], [20, 14], [20, 14], [30, 20], [30, 20], [25, 20], [25, 20]];
   for (const [index, phase] of PHASES.entries()) {
     const rolls = Array.from({ length: 100 }, (_, i) => gnatVariantAt(phase, (i + 0.5) / 100));
     assert.deepEqual(['armored', 'sting'].map(v => rolls.filter(r => r === v).length), shares[index]);
@@ -24,7 +25,7 @@ test('each phase replaces the designated shares of standard Gnats', () => {
       const seen = new Set(state.enemies.map(e => e.gnatVariant));
       assert.equal(seen.has('armored'), shares[index][0] > 0);
       assert.equal(seen.has('sting'), shares[index][1] > 0);
-      assert.ok(state.enemies.every(e => e.kind === 'gnat' && e.hp === (e.gnatVariant === 'armored' ? 30 : 10)));
+      assert.ok(state.enemies.every(e => e.kind === 'gnat' && e.hp === survivorEnemyHull('gnat', 0, 0, e.gnatVariant)));
     }
   }
 });
@@ -38,11 +39,11 @@ test('escort variants use the same gates without changing the Legacy escorts', (
     assert.equal(variants.size, mode === 'survivors' ? 3 : 1);
     assert.ok(variants.has(undefined));
     assert.ok(state.enemies.every(e => e.leaveAt === state.tick + GNAT.lifeSeconds * 60));
-    assert.ok(state.enemies.every(e => e.hp === (mode === 'legacy' ? 1 : e.gnatVariant === 'armored' ? 30 : 10)));
+    assert.ok(state.enemies.every(e => e.hp === (mode === 'legacy' ? 1 : survivorEnemyHull('gnat', PHASES.at(-1).starts, 0, e.gnatVariant))));
   }
 });
 
-test('only in-window Stings turn directly toward the pilot, without changing altitude', () => {
+test('only in-window Stings turn directly toward the pilot; other Survivors Gnats ease toward its altitude', () => {
   for (const [variant, height, direct] of [['sting', 8, true], ['sting', -8, true], ['sting', 8.01, false],
     ['sting', -8.01, false], ['armored', 0, false], [undefined, 0, false]]) {
     const state = start(), p = state.player;
@@ -52,15 +53,16 @@ test('only in-window Stings turn directly toward the pilot, without changing alt
     state.enemies.push(e);
     advanceEnemies(state, ground);
     assert.equal(e.vz === 0 && e.vx === GNAT.speed, direct);
-    assert.equal(e.alt, 125);
+    const climb = Math.sign(p.altitude - 125) * Math.min(GNAT.climbSpeed / 60, Math.abs(p.altitude - 125));
+    assert.ok(Math.abs(e.alt - (direct ? 125 : 125 + climb)) < 1e-9);
     assert.deepEqual(state.shots, []);
   }
 });
 
-test('Armored takes six starter Twin hits and drops 3 XP, while Sting and standard take two and drop 1 XP', () => {
+test('Armored takes six starter Twin hits and drops 3 XP, while Sting and standard take three and drop 1 XP', () => {
   const damage = WEAPONS.twin.tuning.damage;
-  assert.equal(damage, 5);
-  for (const [variant, hp, xp] of [['armored', 30, 3], ['sting', 10, 1], [undefined, 10, 1]]) {
+  assert.equal(damage, 12);
+  for (const [variant, hp, xp] of [['armored', 70, 3], ['sting', 26, 1], [undefined, 26, 1]]) {
     const state = start();
     const e = makeGnat(state, state.player.x + 200, state.player.z, 1, variant);
     state.enemies.push(e);
@@ -80,8 +82,8 @@ function addGnatAtPilot(state, variant, altitudeOffset = 0) {
   state.enemies.push(gnat);
 }
 
-test('Survivors Gnat contact uses the 3D hull, with 10 damage for Sting and 8 for other variants', () => {
-  for (const [variant, damage] of [['armored', 8], ['sting', 10], [undefined, 8]]) {
+test('Survivors Gnat contact uses the 3D hull, with 15 damage for Sting and 8 for other variants', () => {
+  for (const [variant, damage] of [['armored', 8], ['sting', 15], [undefined, 8]]) {
     const state = start();
     addGnatAtPilot(state, variant, -8.01);
     addGnatAtPilot(state, variant, 8.01);
@@ -111,14 +113,14 @@ test('Gnat contacts share the regular one-second hit window', () => {
   addGnatAtPilot(state, 'sting', 6);
   addGnatAtPilot(state, 'armored', -6);
   stepStage(state, {}, ground);
-  assert.deepEqual([state.hull, state.hitsTaken, state.invulnerability, state.kills], [initial - 10, 1, 1, 0]);
+  assert.deepEqual([state.hull, state.hitsTaken, state.invulnerability, state.kills], [initial - 15, 1, 1, 0]);
   for (let i = 0; i < 59; i++) stepStage(state, {}, ground);
   hurtPlayer(state, undefined, undefined, 12);
-  assert.equal(state.hull, initial - 10);
+  assert.equal(state.hull, initial - 15);
   stepStage(state, {}, ground);
   hurtPlayer(state, undefined, undefined, 12);
-  assert.equal(state.hull, initial - 22);
+  assert.equal(state.hull, initial - 27);
   addGnatAtPilot(state, 'sting');
   stepStage(state, {}, ground);
-  assert.equal(state.hull, initial - 22);
+  assert.equal(state.hull, initial - 27);
 });

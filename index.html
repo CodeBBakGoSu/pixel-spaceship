@@ -71,14 +71,34 @@
     <div class="scorebox legacy-readout"><span data-i18n="hud.score"></span><strong id="score"></strong><small id="salvage" data-tooltip="hud.salvage"></small></div>
   </header>
   <section id="survivor-hud" data-label="aria.hud" hidden>
-    <div class="survivor-xp">
-      <div id="survivor-xp" class="survivor-meter" role="progressbar" data-label="survivor.xp" aria-valuemin="0"></div>
-      <strong id="survivor-level"></strong>
-    </div>
-    <div class="survivor-status">
-      <div><span data-i18n="survivor.time"></span><time id="survivor-time"></time></div>
-      <div><span data-i18n="survivor.kills"></span><strong id="survivor-kills"></strong></div>
-      <div><span data-i18n="survivor.credits"></span><strong id="survivor-credits"></strong></div>
+    <div id="survivor-xp" class="survivor-meter" role="progressbar" data-label="survivor.xp" aria-valuemin="0"></div>
+    <div class="survivor-panel">
+      <div class="survivor-status">
+        <strong id="survivor-level"></strong>
+        <div class="survivor-hull">
+          <div class="survivor-hull-line">
+            <span id="survivor-hp-label" data-i18n="survivor.hp"></span>
+            <span id="survivor-shield" data-i18n="hud.shield" hidden></span>
+            <strong id="survivor-hp-value" aria-hidden="true"></strong>
+          </div>
+          <div id="survivor-hp" class="survivor-meter" role="progressbar" aria-labelledby="survivor-hp-label" aria-valuemin="0"></div>
+        </div>
+        <div class="survivor-readout"><span data-i18n="survivor.time"></span><time id="survivor-time"></time></div>
+        <div class="survivor-readout"><span data-i18n="survivor.kills"></span><strong id="survivor-kills"></strong></div>
+        <div class="survivor-readout"><span data-i18n="survivor.credits"></span><strong id="survivor-credits"></strong></div>
+      </div>
+      <div class="survivor-loadout">
+        <div class="survivor-gear">
+          <ul id="survivor-weapons" data-label="loadout.weapons"></ul>
+          <ul id="survivor-buffs" data-label="loadout.buffs"></ul>
+        </div>
+        <dl class="survivor-stats">
+          <div><dt data-i18n="survivor.atk" data-label="item.stat-atk.title"></dt><dd id="survivor-atk"></dd></div>
+          <div><dt data-i18n="survivor.def" data-label="item.stat-def.title"></dt><dd id="survivor-def"></dd></div>
+          <div><dt data-i18n="survivor.aspd" data-label="item.stat-aspd.title"></dt><dd id="survivor-aspd"></dd></div>
+          <div><dt data-i18n="survivor.spd" data-label="item.stat-spd.title"></dt><dd id="survivor-spd"></dd></div>
+        </dl>
+      </div>
     </div>
     <div id="survivor-encounter" class="survivor-encounter" hidden>
       <div class="survivor-encounter-header">
@@ -86,23 +106,6 @@
         <span id="survivor-encounter-value" aria-hidden="true"></span>
       </div>
       <div id="survivor-encounter-hp" class="survivor-meter" role="progressbar" aria-valuemin="0"></div>
-    </div>
-    <div class="survivor-combat">
-      <div class="survivor-hull">
-        <div class="survivor-hull-line">
-          <span id="survivor-hp-label" data-i18n="survivor.hp"></span>
-          <span id="survivor-shield" data-i18n="hud.shield" hidden></span>
-          <strong id="survivor-hp-value" aria-hidden="true"></strong>
-        </div>
-        <div id="survivor-hp" class="survivor-meter" role="progressbar" aria-labelledby="survivor-hp-label" aria-valuemin="0"></div>
-      </div>
-      <ul id="survivor-weapons" data-label="loadout.weapons"></ul>
-      <dl class="survivor-stats">
-        <div><dt data-i18n="survivor.atk" data-label="item.stat-atk.title"></dt><dd id="survivor-atk"></dd></div>
-        <div><dt data-i18n="survivor.def" data-label="item.stat-def.title"></dt><dd id="survivor-def"></dd></div>
-        <div><dt data-i18n="survivor.aspd" data-label="item.stat-aspd.title"></dt><dd id="survivor-aspd"></dd></div>
-        <div><dt data-i18n="survivor.spd" data-label="item.stat-spd.title"></dt><dd id="survivor-spd"></dd></div>
-      </dl>
     </div>
   </section>
   <button class="touch-pause" id="touch-pause" type="button" data-label="control.pause" hidden>Ⅱ</button>

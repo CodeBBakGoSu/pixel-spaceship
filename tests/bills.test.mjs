@@ -181,12 +181,12 @@ test('Bill interest reduces collected XP until the next live offer', () => {
     stepStage(state, {}, ground);
   };
   collect();
-  assert.equal(state.xp, 3);
+  assert.equal(state.xp, 6);
   assert.equal(state.salvage, 4);
-  state.tick = BILLS[1].second * TICKS_PER_SECOND - 1;
+  beat(state, BILLS[1].second);
   collect();
   assert.equal(state.bills.interest, false);
-  assert.equal(state.xp, 8);
+  assert.equal(state.xp, 14);
   assert.equal(state.salvage, 8);
 });
 
@@ -200,6 +200,7 @@ test('a successful damage tick marks Full Repayment and Ejector revives once', (
   assert.equal(state.lastHitTick, state.tick);
   assert.equal(state.hull, 58);
   assert.equal(state.ejectorUsed, true);
+  assert.equal(state.lastStandReadyAt, undefined);
   state.tick++;
   hurtPlayer(state);
   assert.equal(state.lastHitTick, state.tick - 1);
@@ -208,6 +209,11 @@ test('a successful damage tick marks Full Repayment and Ejector revives once', (
   state.tick += 100;
   hurtPlayer(state);
   assert.equal(state.lastHitTick, state.tick);
+  assert.equal(state.hull, 1);
+  assert.equal(state.lastStandReadyAt, state.tick + 45 * TICKS_PER_SECOND);
+  state.invulnerability = 0;
+  state.tick += 100;
+  hurtPlayer(state);
   assert.equal(state.hull, 0);
 });
 
@@ -240,6 +246,7 @@ test('Seeker credits a homing lock on its target and leaves splash kills uncredi
   const { x, z } = state.player;
   const target = makeEnemy(state, x, z + 25, 1);
   const splash = makeEnemy(state, x + 8, z + 25, 1);
+  target.hp = splash.hp = 20;
   state.enemies.push(target, splash);
   state.shots.push({ kind: 'seeker', weapon: 'seeker', targetId: target.id, sourceBand: 1,
     x, z: z + 23, alt: 125, vx: 0, vy: 0, vz: 86, damage: 30, radius: 12,
@@ -249,4 +256,16 @@ test('Seeker credits a homing lock on its target and leaves splash kills uncredi
   assert.equal(splash.hp, 0);
   assert.deepEqual(target.killCredit, { weapon: 'seeker', locked: true });
   assert.deepEqual(splash.killCredit, { weapon: 'seeker' });
+});
+
+test('Survivors sorties no longer start Bills on their own', () => {
+  const state = createStage(parseStageOptions('?mode=survivors&t=0'));
+  for (const bill of BILLS) {
+    state.tick = bill.second * TICKS_PER_SECOND - 1;
+    stepStage(state, {}, () => 35);
+    stepStage(state, {}, () => 35);
+    assert.equal(state.bills.active, null);
+  }
+  assert.equal(state.bills.offered, 0);
+  assert.equal(billXpScale(state), 1);
 });

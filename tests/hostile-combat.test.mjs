@@ -5,8 +5,10 @@ import { autopilotInput } from '../src/autoplay.ts';
 import { HOSTILE_GRAZE_RADIUS, HOSTILE_IFRAME_TICKS, hostileShape } from '../src/data/hostile-fire.ts';
 import { scaleTravel } from '../src/data/speed.ts';
 import { ENEMY_KINDS } from '../src/enemy-kinds.ts';
+import { hitEdge } from '../src/hostile-feedback-state.ts';
 import { createStage, parseStageOptions, RUN_END_TICK, stepStage } from '../src/stage.ts';
-import { advanceShots, fireHostile, HIT_WINDOW, HOSTILE_HIT_RADIUS, STEP, TICKS_PER_SECOND } from '../src/stage-combat.ts';
+import { advanceShots, fireHostile, HIT_WINDOW, HOSTILE_HIT_RADIUS, hurtPlayer, STEP, TICKS_PER_SECOND } from '../src/stage-combat.ts';
+import { makeEnemy } from '../src/stage-enemies.ts';
 import { World } from '../src/world.ts';
 
 const sea = () => 0;
@@ -33,11 +35,11 @@ test('Survivors bolts intercept a steady crossing course in 3D and miss a climb 
     }
     return [stage.hitsTaken, stage.hull];
   }
-  assert.deepEqual(crossing('patrol', 125, 150, undefined, false), [1, 88]);
-  assert.deepEqual(crossing('interceptor', 98, 180, 22, false), [1, 78]);
-  assert.deepEqual(crossing('bomber', 151, 180, 27, false), [1, 73]);
-  assert.deepEqual(crossing('patrol', 125, 150, undefined, true), [0, 100]);
-  assert.deepEqual(crossing('bomber', 151, 180, 27, true), [0, 100]);
+  assert.deepEqual(crossing('patrol', 125, 150, undefined, false), [1, 138]);
+  assert.deepEqual(crossing('interceptor', 98, 180, 22, false), [1, 128]);
+  assert.deepEqual(crossing('bomber', 151, 180, 27, false), [1, 123]);
+  assert.deepEqual(crossing('patrol', 125, 150, undefined, true), [0, 150]);
+  assert.deepEqual(crossing('bomber', 151, 180, 27, true), [0, 150]);
 });
 
 test('graze fires once on the outgoing same-band near miss without editing the shot or scoring', () => {
@@ -106,9 +108,71 @@ test('a true 3D hit reports actual damage and direction, then opens 60 determini
   const aceBolt = { ...bolt(stage, 0, -6), hostileKind: 'ace-gun' };
   stage.shots.push(aceBolt);
   advanceShots(stage, sea, events);
-  assert.equal(stage.hull, 0);
+  assert.equal(stage.hull, 1);
   assert.equal(hits[1][0], 2);
   assert.equal(hits[1][4], aceBolt);
+});
+
+test('Survivors grit catches a lethal hit, grants 45 protected ticks, and recharges after 2700 ticks', () => {
+  const state = sortie();
+  state.tick = 10;
+  state.hull = 45;
+  hurtPlayer(state, undefined, undefined, 50);
+  assert.equal(state.hull, 1);
+  assert.equal(state.lastStandReadyAt, 2710);
+  assert.equal(state.invulnerability, 0.75);
+
+  for (let i = 1; i < 45; i++) {
+    stepStage(state, {}, sea);
+    assert.ok(state.invulnerability > 0, `tick ${i} is protected`);
+  }
+  stepStage(state, {}, sea);
+  assert.equal(state.invulnerability, 0);
+
+  const cooling = structuredClone(state);
+  cooling.tick = 2709;
+  hurtPlayer(cooling);
+  assert.equal(cooling.hull, 0);
+
+  state.tick = 2710;
+  hurtPlayer(state);
+  assert.equal(state.hull, 1);
+  assert.equal(state.lastStandReadyAt, 5410);
+
+  cooling.phase = 'lost';
+  stepStage(cooling, { start: true }, sea);
+  assert.equal(cooling.lastStandReadyAt, undefined);
+  cooling.hull = 1;
+  hurtPlayer(cooling);
+  assert.equal(cooling.hull, 1);
+});
+
+test('the Survivors impact observer preserves the incoming direction of a descending bolt', () => {
+  const state = sortie();
+  const { x, z, altitude } = state.player;
+  state.shots.push({ ...bolt(state, -1, 0), vz: 0, vy: -100 });
+  const edges = [];
+  advanceShots(state, sea, {
+    hit: (_damage, sourceX, sourceZ, sourceAltitude) =>
+      edges.push(hitEdge(0, sourceX - x, sourceZ - z, sourceAltitude - altitude)),
+  });
+  assert.deepEqual(edges, ['top']);
+});
+
+test('a near-center miss for enemy fire is still inside the friendly bolt hit envelope', () => {
+  const state = sortie();
+  const { x, z, altitude } = state.player;
+  const offset = HOSTILE_HIT_RADIUS + 0.25;
+  const enemy = makeEnemy(state, x, z + 20, 1, 'patrol');
+  enemy.alt = altitude;
+  state.enemies.push(enemy);
+  const originalHp = enemy.hp;
+  state.shots.push(bolt(state, offset, -1), {
+    ...bolt(state, offset, 19), kind: 'twin', damage: 1, volley: 1,
+  });
+  advanceShots(state, sea);
+  assert.equal(state.hull, state.maxHull);
+  assert.ok(enemy.hp < originalHp);
 });
 
 test('muzzle reports the emitter shape and original shot without adding presentation data to saves', () => {

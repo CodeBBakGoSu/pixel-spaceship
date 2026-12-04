@@ -80,7 +80,8 @@ const ESCAPE_BEARINGS = [90, -90, 135, -135, 45, -45, 0, 180];
 const ENTRY_TURNS = [0, -0.36, 0.36, -0.79, 0.79, -1.33, 1.33, -2.1, 2.1, Math.PI];
 const AFT_TURNS = [0, -0.19, 0.19, -0.37, 0.37];
 const REENTRY_TURNS = [0, -0.23, 0.23, -0.53, 0.53, -0.85, 0.85];
-const REENTRY_RANGES = [216, 196, 176].map(scaleTravel);
+const REENTRY_RANGES = [151, 137, 123].map(scaleTravel);
+const LEGACY_REENTRY_RANGES = [216, 196, 176].map(scaleTravel);
 const REENTRY_AFT = scaleTravel(190), REENTRY_TICKS = 156;
 const ESCAPE_PROBE = scaleTravel(90), ESCAPE_SPACING = scaleTravel(150), REENTRY_SPACING = scaleTravel(27);
 
@@ -308,7 +309,7 @@ export function relocateStragglers(state: StageState, ground: Ground): void {
     if (escape === null) continue;
     const bend = enemy.id % 2 ? 0.32 : -0.32;
     let position: Point | null = null;
-    for (const range of REENTRY_RANGES) {
+    for (const range of state.run ? REENTRY_RANGES : LEGACY_REENTRY_RANGES) {
       position = engagementSite(state, ground, enemy.kind, BANDS[enemy.band] + enemy.offset, p.yaw, range, escape, REENTRY_TURNS);
       if (position) break;
     }

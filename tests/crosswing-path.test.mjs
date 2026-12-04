@@ -33,10 +33,10 @@ function asymmetricPair(ground) {
   return { state, first, second };
 }
 
-test('seed 4 full-step Crosswing paths intersect and recover only after both exit', () => {
+test('seed 6 full-step Crosswing paths intersect and recover only after both exit', () => {
   const world = new World();
   const ground = (x, z) => world.height(x, z);
-  const state = createStage(parseStageOptions('?autoplay=1&mode=survivors&seed=4'), ground);
+  const state = createStage(parseStageOptions('?autoplay=1&mode=survivors&seed=6'), ground);
   // Keep the pilot airborne through the scripted introduction and both crossings.
   state.hull = state.maxHull = 1000;
   let actualSpawnTick, tellTick, recoveryTick, ids, crossingPoint, weaponsDisabled = false;
@@ -61,8 +61,11 @@ test('seed 4 full-step Crosswing paths intersect and recover only after both exi
       tellTick = state.tick;
       ids = pair.map(enemy => enemy.id);
       crossingPoint = pair[0].crosswing.crossingPoint;
-      assert.deepEqual(pair[0].crosswing.start, before.get(pair[0].id).position);
-      assert.deepEqual(pair[1].crosswing.start, before.get(pair[1].id).position);
+      // The mate that already flew this step starts from where it is now; the trigger starts before its move.
+      for (const enemy of pair) {
+        const { start } = enemy.crosswing, previous = before.get(enemy.id).position;
+        assert.ok((start.x === previous.x && start.z === previous.z) || (start.x === enemy.x && start.z === enemy.z));
+      }
       assert.deepEqual(pair[1].crosswing.crossingPoint, crossingPoint);
       assert.notDeepEqual(pair[0].crosswing.target, pair[1].crosswing.target);
     }

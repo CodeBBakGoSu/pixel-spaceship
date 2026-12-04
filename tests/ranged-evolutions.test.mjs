@@ -101,13 +101,13 @@ test('Prism Lance charges and strikes along a terrain-clipped three-ray 3D fan',
 
 test('Skybreaker damages the bounded 3D blast volume and launches one generation of three secondary shells', () => {
   const state = setup('flak', 'skybreaker');
-  const range = scaleTravel(90);
+  const range = scaleTravel(60);
   const stacked = [mid - 12, mid, mid + 12].map(alt => contact(state, 0, range, alt));
-  const wing = contact(state, scaleTravel(35), scaleTravel(99), mid + 8);
-  const incoming = contact(state, 0, scaleTravel(87), mid + 8);
+  const wing = contact(state, 43, range + 25, mid + 8);
+  const incoming = contact(state, 0, scaleTravel(57), mid + 8);
   incoming.entry = {};
   advanceRangedWeapons(state, ground);
-  projectiles(state, 36);
+  projectiles(state, 24);
   assert.ok(stacked.every(enemy => enemy.hp < 12));
   assert.equal(incoming.hp, 12);
   assert.equal(wing.hp, 12);
@@ -126,12 +126,12 @@ test('Skybreaker damages the bounded 3D blast volume and launches one generation
 test('Skybreaker reaches a continuous-height Ace only when the shot has its lock', () => {
   for (const ready of [false, true]) {
     const state = setup('flak', 'skybreaker');
-    const ace = state.boss = makeAce(state, 0, scaleTravel(90));
+    const ace = state.boss = makeAce(state, 0, scaleTravel(60));
     ace.alt = state.player.altitude + 15;
     state.lock = { id: ace.id, ready };
     advanceRangedWeapons(state, ground);
     assert.equal(state.shots.length, Number(ready));
-    projectiles(state, 36);
+    projectiles(state, 24);
     assert.equal(ace.hp < ace.maxHp, ready);
   }
 });
@@ -163,15 +163,15 @@ test('three Ordnance weapons extend a missile explosion by twenty percent', () =
   contact(state, 0, 86);
   advanceRangedWeapons(state, ground);
   assert.ok(state.shots.length > 0);
-  assert.ok(state.shots.every(shot => Math.abs(shot.radius - scaleTravel(19.2) * 1.2) < 1e-9));
+  assert.ok(state.shots.every(shot => Math.abs(shot.radius - scaleTravel(14) * 1.2) < 1e-9));
 });
 
 test('three Ballistic weapons let a flak fragment penetrate two contacts once apiece', () => {
   const state = setup('flak');
   state.run.weaponLevels = { twin: 1, pods: 1, flak: 5 };
-  contact(state, 0, scaleTravel(89));
+  contact(state, 0, scaleTravel(59));
   advanceRangedWeapons(state, ground);
-  projectiles(state, 36);
+  projectiles(state, 24);
   const shard = state.shots.find(shot => shot.kind === 'flak-shard');
   assert.ok(shard);
   state.shots = [shard];

@@ -29,6 +29,9 @@ export class WingVisuals {
     this.lights.frustumCulled = false;
     this.lights.count = 0;
     this.lights.instanceMatrix.setUsage(DynamicDrawUsage);
+    // Allocate the instanced-color shader variant before the first weapon cue.
+    this.lights.setColorAt(0, this.color);
+    this.lights.instanceColor!.setUsage(DynamicDrawUsage);
     this.group.name = 'Survivor combat';
     this.group.add(this.lights);
   }

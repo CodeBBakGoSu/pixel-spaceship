@@ -6,6 +6,14 @@ export function hitDirection(screenHeading: number, dx: number, dz: number, alti
   return Math.atan2(dx, dz) - screenHeading;
 }
 
+export function hitEdge(screenHeading: number, dx: number, dz: number, altitudeDelta: number): 'left' | 'right' | 'top' | 'bottom' {
+  if (Math.abs(altitudeDelta) > Math.hypot(dx, dz)) return altitudeDelta < 0 ? 'bottom' : 'top';
+  const angle = hitDirection(screenHeading, dx, dz, altitudeDelta);
+  const x = Math.sin(angle), up = Math.cos(angle);
+  if (Math.abs(x) > Math.abs(up)) return x > 0 ? 'right' : 'left';
+  return up < 0 ? 'bottom' : 'top';
+}
+
 export class GrazePopup {
   private lastEventAt = -Infinity;
   private count = 0;

@@ -7,10 +7,15 @@ export const FLIGHT_CAMERA = {
   rearFar: scaleTravel(640),
   top: { minHeight: 127 * topScale, phoneHalfWidth: 105 * topScale, desktopHalfWidth: 125 * topScale },
   chase: {
-    shipScale: 0.9, distanceInLengths: 2.6, screenWidth: 0.19,
-    elevation: 12 * Math.PI / 180, pitchFollow: 0.18, yawRate: 3.4,
+    shipScale: 0.9, distanceInLengths: 6, screenWidth: 0.1, screenY: 0.72,
+    elevation: 38 * Math.PI / 180, pitchFollow: 0.18, yawRate: 3.4,
     boostCloser: 0.16, maxVerticalFov: 85,
   },
+} as const;
+
+export const ALTITUDE_CUES = {
+  range: scaleTravel(110), minDelta: 18, maxCues: 16, width: 0.45, tickRadius: 2.6,
+  above: 0x9fe3ff, below: 0xffb070,
 } as const;
 
 export const FLIGHT_FEEL = {

@@ -103,7 +103,7 @@ function weaponGrowth(id: WeaponId, current: number, next: number, t: Translator
       change(fanDegrees, 'draft.growth.fan');
       if (pierce[to] > pierce[from]) add('loadout.bonus.pierce', pierce[to] - pierce[from]);
       if (damageScale[from] !== damageScale[to]) gains.push(t('draft.growth.damage', {
-        from: damage * damageScale[from], to: damage * damageScale[to],
+        from: Math.round(damage * damageScale[from] * 10) / 10, to: Math.round(damage * damageScale[to] * 10) / 10,
       }));
       if (cooldownScale[from] !== cooldownScale[to]) {
         const interval = (rank: number) => seconds(Math.round(cooldownTicks * cooldownScale[rank])).toFixed(2);
@@ -227,16 +227,19 @@ export function equippedWeaponSlots(run: RunProgression, t: Translator): Extract
     });
 }
 
-export function buildSlotHudModel(run: RunProgression, language: Language) {
-  const t = createTranslator(language);
-  const buffs = (Object.entries(run.buffLevels) as [BuffId, number][]).filter(([, level]) => level > 0).map(([id, level]): SlotModel => (
+export function equippedBuffSlots(run: RunProgression, t: Translator): Extract<SlotModel, { kind: 'equipped' }>[] {
+  return (Object.entries(run.buffLevels) as [BuffId, number][]).filter(([, level]) => level > 0).map(([id, level]) => (
     { kind: 'equipped', id, icon: id, name: t(`item.${id}.title`), level, maxLevel: DRAFT_RULES.maxBuffLevel, evolved: false }
   ));
+}
+
+export function buildSlotHudModel(run: RunProgression, language: Language) {
+  const t = createTranslator(language);
   const unlockSeconds = DRAFT_RULES.weaponUnlockTick / 60;
   const weaponUnlock = `${Math.floor(unlockSeconds / 60)}:${String(unlockSeconds % 60).padStart(2, '0')}`;
   return {
     weapons: fillSlots(equippedWeaponSlots(run, t), run.weaponSlots, weaponUnlock),
-    buffs: fillSlots(buffs, run.buffSlots, t('loadout.buffUnlock', { rank: DRAFT_RULES.buffUnlockRank })),
+    buffs: fillSlots(equippedBuffSlots(run, t), run.buffSlots, t('loadout.buffUnlock', { rank: DRAFT_RULES.buffUnlockRank })),
     families: families.map(family => familyModel(family, equippedCount(run.weaponLevels, family), t)),
   };
 }

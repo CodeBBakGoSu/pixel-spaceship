@@ -5,6 +5,7 @@ import { HEAT_TIERS } from './data/meta.ts';
 import { HOSTILE_SHOT_LIMIT } from './data/run-balance.ts';
 import { scaleTravel } from './data/speed.ts';
 import { flightCeiling } from './maneuvers.ts';
+import { survivorLevelScale } from './enemy-kinds.ts';
 import { makeEnemy } from './stage-enemies.ts';
 import type { CombatEvents } from './hostile-events.ts';
 import { THREAT_BUDGET, type ThreatRequest } from './threat-budget.ts';
@@ -88,11 +89,12 @@ function escortPosition(state: StageState, actor: Enemy, side: number, ground: G
 function createEscorts(state: StageState, boss: SortieMiniboss, actor: Enemy, ground: Ground): number[] {
   const tuning = SURVIVOR_MINIBOSSES[boss.cue.id];
   const sides = HEAT_TIERS[state.heat].carrierEscort ? ESCORT_SIDES : ESCORT_SIDES.slice(0, 2);
+  const escortHp = Math.round(tuning.escortHp * survivorLevelScale(state.level, true));
   return sides.map(side => {
     const position = escortPosition(state, actor, side, ground);
     const escort = makeEnemy(state, position.x, position.z, 2, 'interceptor');
     Object.assign(escort, position, {
-      hp: tuning.escortHp, maxHp: tuning.escortHp, survivorShotDamage: tuning.escortShotDamage,
+      hp: escortHp, maxHp: escortHp, survivorShotDamage: tuning.escortShotDamage,
       vx: actor.vx, vz: actor.vz, yaw: actor.yaw,
       shotAt: Number.MAX_SAFE_INTEGER, maneuverAt: Number.MAX_SAFE_INTEGER,
       sortieBoss: { eventId: boss.cue.id, id: boss.cue.id, startTick: boss.cue.startTick, role: 'escort' as const },
@@ -148,7 +150,7 @@ export function startSortieMiniboss(state: StageState, ground: Ground, hooks: So
   const actor = makeEnemy(state, position.x, position.z, 2, 'bomber');
   actor.alt = clamp(p.altitude, floor, flightCeiling(terrain, true));
   const tuning = SURVIVOR_MINIBOSSES[cue.id];
-  actor.hp = actor.maxHp = tuning.hp;
+  actor.hp = actor.maxHp = Math.round(tuning.hp * survivorLevelScale(state.level, true));
   actor.carrier = tuning.chest;
   actor.survivorShotDamage = tuning.shotDamage;
   actor.sortieBoss = { eventId: cue.id, id: cue.id, startTick: cue.startTick, role: 'leader' };

@@ -16,8 +16,9 @@ import { applyChasePitch, chaseDistance, chaseFov, cockpitFov, frameCockpit, typ
 import { chestDefinition } from './chests.ts';
 import { AEGIS_INNER_RADIUS, AEGIS_OUTER_RADIUS, AEGIS_VOLUME_OUTLINE, createAegisRingGeometry } from './aegis-volume-render.ts';
 import { projectCameraContact, type ContactProjection } from './contact-projection.ts';
+import { altitudeCueTargets } from './altitude-cues.ts';
 import { CLOSE_EVOLUTIONS } from './data/close-evolutions.ts';
-import { FLIGHT_CAMERA, FLIGHT_FEEL } from './data/flight-feel.ts';
+import { ALTITUDE_CUES, FLIGHT_CAMERA, FLIGHT_FEEL } from './data/flight-feel.ts';
 import { WING_TRAIL } from './data/flight-world.ts';
 import type { HostileShape } from './data/hostile-fire.ts';
 import { CHESTS, WEAPONS, type WeaponId } from './data/items.ts';
@@ -42,7 +43,7 @@ import { activeTrail, formerPursuer, maneuverAllowsControl, maneuverAttitude, ma
   TRAIL_LINGER_TICKS, TRAIL_LIMIT, trailEnd } from './maneuvers.ts';
 import { enemyAirframe, gnatGeometry, playerAirframe } from './models.ts';
 import { aceAirframe } from './models-roster.ts';
-import { choosePostTier, FlightPost, installSteppedHaze, visibleHazeCutoff } from './post.ts';
+import { choosePostTier, FlightPost, installSteppedHaze, lowHullDesaturation, visibleHazeCutoff } from './post.ts';
 import { PROJECTILE_TRAIL_CAP, ProjectileTrails, TRAIL_LIFETIME, trailBudget } from './projectile-trails.ts';
 import { RosterVisuals } from './roster-visuals.ts';
 import { ROSTER_SHEET_CAMERA } from './roster-sheet.ts';
@@ -137,10 +138,11 @@ export function clipProjectSortieSegment(camera: Camera, width: number, height: 
 }
 const TOP_FLIGHT = 152;
 export const OVERHEAD_EFFECT_PLANE_ALTITUDE = TOP_FLIGHT + 2.5;
-const GNAT_BAND_TINTS = [0xa9d1ff, 0xffd6a8, 0xffa89d] as const;
+// Overhead band reads by brightness so the faction palette stays crimson: low, mid, high.
+const GNAT_BAND_TINTS = [0x8f7f8c, 0xd8cdd6, 0xffffff] as const;
 const GNAT_LIVERY = {
-  armored: { width: 1.75, height: 2.25, length: 1.25, tints: [0x6485aa, 0x778198, 0x886e80] },
-  sting: { width: 0.66, height: 1.12, length: 1.75, tints: [0xff5896, 0xff4c64, 0xff663f] },
+  armored: { width: 1.75, height: 2.25, length: 1.25, tints: [0x7d7686, 0xbab2c4, 0xd9d2e2] },
+  sting: { width: 0.66, height: 1.12, length: 1.75, tints: [0xb04a6a, 0xff6f94, 0xff8fb0] },
 } as const;
 const REGULAR_RENDER_CAP = Math.max(ENEMY_KINDS.patrol.cap, ...PHASES.map(phase => phase.regularCap));
 const FLAK_RING_LIMIT = 24;
@@ -221,6 +223,10 @@ export class FlightScene {
   private readonly surface: FlightSurface | null;
   private readonly post: FlightPost | null;
   private readonly motion = new FlightMotion();
+  private impactPunch: Animation | null = null;
+  private hullDesaturation = 0;
+  private prewarmStarted = false;
+  private disposed = false;
   private cockpitHorizonLock: boolean;
   private readonly seenBlasts = new WeakSet<Effect>();
   private lastMotionTick = -1;
@@ -251,8 +257,12 @@ export class FlightScene {
   private readonly ghost = new Mesh(this.ship.geometry, new MeshBasicMaterial({ transparent: true, opacity: 0.25, depthWrite: false }));
   private readonly ribbon = instances(new BoxGeometry(), TRAIL_LIMIT, this.trailMaterial);
   private readonly pursuitRings = instances(new TorusGeometry(1, 0.064, 4, 24), REGULAR_RENDER_CAP);
+  private readonly altitudeCueLines = instances(new BoxGeometry(), ALTITUDE_CUES.maxCues,
+    new MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false }));
+  private readonly altitudeCueTicks = instances(new TorusGeometry(ALTITUDE_CUES.tickRadius, 0.12, 4, 24).rotateX(-Math.PI / 2),
+    ALTITUDE_CUES.maxCues, new MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false }));
   private readonly enemyTrails = instances(new BoxGeometry(), REGULAR_RENDER_CAP * 2 + CROSSWING_TRAIL_SEGMENTS * 2, new MeshBasicMaterial({
-    color: 0xa6e5f0, transparent: true, opacity: 0.48, depthWrite: false,
+    color: 0xff9ec0, transparent: true, opacity: 0.48, depthWrite: false,
   }));
   private readonly trailTip: Position = { x: 0, z: 0, alt: 0 };
   private readonly rollSample: Roll = { kind: 'aileron', side: 1, altitude: 110, elapsed: 0 };
@@ -350,7 +360,7 @@ export class FlightScene {
     this.shotTraces.renderOrder = -1;
     this.scene.add(this.ship, this.drones, this.gnats, this.wingVisuals.group, this.rosterVisuals.group, this.pickupVisuals.group, this.chestMarkers, this.bullets, this.shotTraces, this.sparks,
       this.shadows, this.bombs, this.blast, this.mines, this.flak, this.ghost, this.ribbon, this.pursuitRings, this.bodyShimmer,
-      this.flareVisuals.group, this.hostileVisuals.group, this.enemyTrails,
+      this.flareVisuals.group, this.hostileVisuals.group, this.enemyTrails, this.altitudeCueLines, this.altitudeCueTicks,
       this.defenseDrones, this.weaponLinks, this.weaponRings, this.aegisInnerRings, this.aegisOuterRings,
       this.aegisSupports, this.flakColumns);
     // The camera looking through the tail must skip the player's model and forward-facing markers.
@@ -361,7 +371,7 @@ export class FlightScene {
       this.surface.group.traverse(object => object.layers.set(MAIN_CAMERA_LAYER));
       this.scene.add(this.surface.group);
     }
-    for (const marker of [this.bodyShimmer, this.ghost, this.pursuitRings]) marker.layers.set(MAIN_CAMERA_LAYER);
+    for (const marker of [this.bodyShimmer, this.ghost, this.pursuitRings, this.altitudeCueLines, this.altitudeCueTicks]) marker.layers.set(MAIN_CAMERA_LAYER);
     for (const camera of [this.top, this.chase, this.cockpit]) camera.layers.enable(MAIN_CAMERA_LAYER);
     this.ghost.visible = false;
     for (const { mesh } of this.airframes) this.scene.add(mesh);
@@ -457,9 +467,37 @@ export class FlightScene {
 
   dispose(): void {
     // Loss has already freed the GL allocations. Detach Three's canvas listeners and drop its caches.
+    this.disposed = true;
+    this.impactPunch?.cancel();
     this.sortieVfx.clear();
     this.wingVisuals.dispose();
     this.renderer.dispose();
+  }
+
+  prewarm(stillOnTitle: () => boolean): void {
+    if (this.prewarmStarted || !this.feelEnabled) return;
+    this.prewarmStarted = true;
+    const ready = () => !this.disposed && !this.contextLost && stillOnTitle();
+    const idle = (task: () => void) => {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(task, { timeout: 250 });
+      else requestAnimationFrame(task);
+    };
+    // Draw the first title frame before compiling currently hidden combat materials.
+    requestAnimationFrame(() => idle(() => {
+      if (!ready()) return;
+      const renderer = this.renderer, target = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(this.target);
+        renderer.compile(this.scene, this.chase);
+      } finally {
+        renderer.setRenderTarget(target);
+      }
+      idle(() => {
+        if (!ready()) return;
+        renderer.compile(this.screen, this.screenCamera);
+        this.post?.prewarm(renderer);
+      });
+    }));
   }
 
   get rearView(): Readonly<Rect> | null {
@@ -476,6 +514,16 @@ export class FlightScene {
 
   shock(kind: 'hit' | 'parry', tick: number): void {
     if (this.feelEnabled) this.motion.shock(kind, tick);
+  }
+
+  punchImpact(freezeMs: 50 | 100): void {
+    const strength = this.motion.shakeScale;
+    if (!this.feelEnabled || this.reducedMotion.matches || strength <= 0) return;
+    // Move the held image immediately while the world render is frozen.
+    const kick = (freezeMs === 100 ? 0.026 : 0.012) * strength;
+    this.impactPunch?.cancel();
+    this.impactPunch = this.renderer.domElement.animate([{ scale: 1 + kick }, { scale: 1 }],
+      { duration: freezeMs + 120, easing: 'cubic-bezier(.2,.6,.3,1)' });
   }
 
   setMotionOptions(options: { cockpitHorizonLock?: boolean; shakeScale?: number }): void {
@@ -752,7 +800,8 @@ export class FlightScene {
         : Math.max(requiredLift, requiredLift + (this.chaseLift - requiredLift) * Math.exp(-7 * elapsed));
       this.chasePoseTick = state.tick;
       const y = nominalY + this.chaseLift;
-      const screenY = 0.64 - 0.03 * lens;
+      const shortSurvivorLandscape = state.run && phone?.orientation === 'landscape' && height < 480;
+      const screenY = chase.screenY - (shortSurvivorLandscape ? 0.12 : 0) - 0.03 * lens;
       const anchor = field ? (field.y + field.height * screenY) / height : screenY;
       view.setback = distance - baseDistance;
       view.sink = view.cameraBank = 0;
@@ -795,13 +844,19 @@ export class FlightScene {
 
   wingCombatCue(cue: WingCombatCue): void { this.wingVisuals.impact(cue); }
 
-  recordEnemyDefeat(event: { id: number; tick: number; position: Position; formationId?: number; armored?: boolean; kind?: EnemyKind; yaw?: number }): void {
-    this.sortieVfx.enemyDefeated(event);
+  recordEnemyDefeat(event: { id: number; tick: number; position: Position; formationId?: number; armored?: boolean; kind?: EnemyKind; yaw?: number },
+    major = false): void {
+    if (major) this.sortieVfx.bossDefeated({ ...event, eventId: `miniboss:${event.id}:${event.tick}` }, true);
+    else this.sortieVfx.enemyDefeated(event);
     if (event.kind) this.wingVisuals.defeat(event.id, event.kind, event.tick, event.position, event.yaw ?? 0);
   }
 
-  recordBossDefeat(event: { id: number; tick: number; position: Position }): void {
-    this.sortieVfx.bossDefeated(event);
+  recordBossPhaseImpact(event: { id: number; tick: number; position: Position; phase: number }): void {
+    this.sortieVfx.bossDefeated({ ...event, eventId: `phase:${event.id}:${event.phase}:${event.tick}` }, true);
+  }
+
+  recordBossDefeat(event: { id: number; tick: number; position: Position }, afterHold = false): void {
+    this.sortieVfx.bossDefeated(event, afterHold);
     this.wingVisuals.defeat(event.id, 'ace', event.tick, event.position, -this.rosterVisuals.ace.rotation.y);
   }
 
@@ -979,7 +1034,7 @@ export class FlightScene {
         if (gnats < state.swarmCap) {
           const livery = enemy.gnatVariant && GNAT_LIVERY[enemy.gnatVariant];
           const tint = (enemy.burnUntil ?? 0) > state.tick ? fireTint
-            : livery ? livery.tints[flat ? enemy.band : 1] : flat ? GNAT_BAND_TINTS[enemy.band] : 0xffb289;
+            : livery ? livery.tints[flat ? enemy.band : 1] : flat ? GNAT_BAND_TINTS[enemy.band] : 0xffffff;
           this.write(this.gnats, gnats++, enemy.x, enemy.z, flat ? TOP_FLIGHT - 1 : enemy.alt,
             enemy.yaw, livery?.width ?? 1, livery?.height ?? 1, livery?.length ?? 1, tint, flat ? 0 : enemy.bank);
         }
@@ -989,8 +1044,8 @@ export class FlightScene {
       const portSignal = enemy.kind === 'aegis' || enemy.kind === 'bomber' || enemy.kind === 'twin-chaser'
         || enemy.kind === 'electrode' || enemy.kind === 'afterimage';
       const warning = !portSignal && (enemy.tell || enemy.maneuver?.phase === 'warning') && Math.floor(state.tick / 7) % 2;
-      const paint = (enemy.burnUntil ?? 0) > state.tick ? fireTint : enemy.hitUntil > state.tick ? 0xffffc1 : warning ? 0xffd069
-        : enemy.carrier ? 0xffe4aa : batch ? 0xffffff : 0xffe5db;
+      const paint = (enemy.burnUntil ?? 0) > state.tick ? fireTint : enemy.hitUntil > state.tick ? 0xffffc1 : warning ? 0xff9ab4
+        : 0xffffff;
       const mesh = batch?.mesh ?? this.drones, index = batch ? batch.count++ : drones++;
       this.write(mesh, index, enemy.x, enemy.z, flat ? TOP_FLIGHT : enemy.alt, enemy.yaw, 1, 1, 1, paint, flat ? 0 : enemy.bank);
       if (enemy.carrier) {
@@ -1024,6 +1079,17 @@ export class FlightScene {
       if (external && formerPursuer(state, trail, enemy)) this.writePursuitRing(marked++, enemy.x, enemy.z, flat ? TOP_FLIGHT + 3 : enemy.alt);
       if (castShadows && enemy.kind !== 'turret') this.writeShadow(shadows++, enemy.x, enemy.z, 7, 5.5, enemy.yaw, enemy.alt);
     }
+    let altitudeCues = 0;
+    if (chase && this.fixture !== 'roster-sheet') {
+      for (const target of altitudeCueTargets(p, state.enemies, state.boss)) {
+        const tint = target.above ? ALTITUDE_CUES.above : ALTITUDE_CUES.below;
+        this.connect(this.altitudeCueLines, altitudeCues, target, { ...target, alt: target.toAlt }, ALTITUDE_CUES.width, tint);
+        this.write(this.altitudeCueTicks, altitudeCues, target.x, target.z, target.toAlt, 0, 1, 1, 1, tint);
+        altitudeCues++;
+      }
+    }
+    upload(this.altitudeCueLines, altitudeCues);
+    upload(this.altitudeCueTicks, altitudeCues);
     upload(this.drones, drones);
     upload(this.gnats, gnats);
     upload(this.pursuitRings, marked);
@@ -1101,7 +1167,7 @@ export class FlightScene {
     let mines = 0;
     for (const mine of state.enemyMines) {
       this.write(this.mines, mines++, mine.x, mine.z, flat ? TOP_FLIGHT + 4 : mine.alt, state.tick / 21,
-        4.8, 3.4, 4.8, Math.floor(state.tick / 8) % 2 ? 0xffbd77 : 0xe46151, Math.PI / 4);
+        4.8, 3.4, 4.8, Math.floor(state.tick / 8) % 2 ? 0xff7a98 : 0xc81d3a, Math.PI / 4);
     }
     upload(this.mines, mines);
 
@@ -1152,12 +1218,12 @@ export class FlightScene {
         this.write(this.blast, blasts++, effect.x, effect.z, flat ? TOP_FLIGHT + 6 : effect.alt, 0, radius, 1, radius);
       } else if (effect.kind === 'flak' && rings < FLAK_RING_LIMIT) {
         const radius = FLAK_RADIUS * (1.1 - 0.3 * effect.life / FLAK_LIFE);
-        this.write(this.flak, rings++, effect.x, effect.z, flat ? TOP_FLIGHT + 6 : effect.alt, 0, radius, 3.2, radius, 0xffdbc0);
+        this.write(this.flak, rings++, effect.x, effect.z, flat ? TOP_FLIGHT + 6 : effect.alt, 0, radius, 3.2, radius, 0xff9ec0);
         for (let i = 0; i < 7 && sparks < 240; i++) {
           const angle = i * 2.4 + effect.life * 4;
           this.write(this.sparks, sparks++, effect.x + Math.sin(angle) * radius * 0.75,
             effect.z + Math.cos(angle) * radius * 0.75, flat ? TOP_FLIGHT + 6 : effect.alt + Math.sin(i * 4) * 5,
-            angle, 3.5, 2.6, 4.4, i % 2 ? 0xffb86d : 0xb56d58);
+            angle, 3.5, 2.6, 4.4, i % 2 ? 0xff5c8a : 0x8a2a48);
         }
       } else if (effect.kind === 'hit' || effect.kind === 'burst') {
         const burst = effect.kind === 'burst';
@@ -1269,7 +1335,10 @@ export class FlightScene {
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
     this.drawRearView(state, rearDanger, hostileColorsChanged || terrainSettled, rearBank, rearPursuit);
-    this.post?.prepare(this.renderer, this.boostLens, view.cloudFlash, state.tick);
+    const desaturation = state.run ? lowHullDesaturation(state.hull, state.maxHull) : 0;
+    this.hullDesaturation = resetCamera || !state.run ? desaturation
+      : desaturation + (this.hullDesaturation - desaturation) * Math.exp(-12 * ticks * STEP);
+    this.post?.prepare(this.renderer, this.boostLens, view.cloudFlash, state.tick, this.hullDesaturation);
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.screen, this.screenCamera);
     return this.viewChangeProgress < 1 ? [] : ladder;

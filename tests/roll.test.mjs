@@ -177,7 +177,7 @@ test('a parry spark is credited through salvage with the pickup pool already ful
   }
   facingBolt(state);
   stepStage(state, { roll: true }, sea);
-  assert.equal(state.xp, 1);
+  assert.equal(state.xp, 2);
   assert.equal(state.salvage, 1);
   assert.equal(state.run.credits, 1);
   assert.equal(state.metrics.orbs, 1);

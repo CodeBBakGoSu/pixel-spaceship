@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WING_GAIN } from '../src/sfx-samples.ts';
+import { SFX_CUE_GAIN, WING_GAIN } from '../src/sfx-samples.ts';
+import { WEAPON_IDS } from '../src/data/items.ts';
 import { CombatAudio } from '../src/combat-audio.ts';
+import { survivorMusicTrack } from '../src/survivor-music.ts';
 import { FLIGHT_AUDIO } from '../src/data/flight-audio.ts';
 import { mapFlightAudio } from '../src/flight-audio.ts';
 import { mapSimulationStepTimesToAudioTicks, simulationStepTimesForFrame } from '../src/flight-chord.ts';
@@ -26,6 +28,7 @@ function audioParam(value, currentTime = () => 0) {
       scheduled.push(event);
     },
     linearRampToValueAtTime(target, now) { this.setValueAtTime(target, now); },
+    exponentialRampToValueAtTime(target, now) { this.setValueAtTime(target, now); },
     cancelScheduledValues(now) {
       this.cancellations.push(now);
       scheduled = scheduled.filter(event => event.now < now);
@@ -71,6 +74,7 @@ function browserAudio(t) {
     AudioContext: class {
       state = 'suspended';
       currentTime = 0;
+      sampleRate = 48000;
       destination = {};
       started = [];
       nodes = [];
@@ -121,7 +125,7 @@ function browserAudio(t) {
       }
 
       createBiquadFilter() {
-        return this.node('filter', { frequency: audioParam(350), Q: audioParam(1) });
+        return this.node('filter', { frequency: audioParam(350, () => this.currentTime), Q: audioParam(1) });
       }
 
       createStereoPanner() {
@@ -158,8 +162,10 @@ function sampleBrowser(t, { missing = [], corrupt = [], gapless = false } = {}) 
   const { instances, userActivation } = browserAudio(t);
   const shotKeys = [...Object.keys(WING_GAIN), 'hit', 'explosion', 'graze', 'parry', 'roll', 'warning', 'ace_alert',
     'impact_tick', 'impact_body', 'impact_spark', 'cache_single', 'cache_triple', 'cache_jackpot', 'cache_evolution'];
-  const loopKeys = ['engine_loop', 'afterburner_loop', 'wind_loop'];
-  const keys = [...loopKeys, ...shotKeys];
+  const loopKeys = ['engine_loop', 'afterburner_loop', 'wind_loop', 'heartbeat_low',
+    'bgm_title', 'bgm_combat_early', 'bgm_combat_late', 'bgm_ace'];
+  const keys = [...loopKeys, ...shotKeys, 'bgm_victory', 'bgm_defeat', 'pickup_xp',
+    ...Object.keys(SFX_CUE_GAIN).filter(cue => cue.startsWith('wpn_'))];
   const manifest = Object.fromEntries(keys.map(key => [key, {
     samples: loopKeys.includes(key) ? 4410 : 22050, sampleRate: 44100, loop: loopKeys.includes(key),
   }]));
@@ -1272,4 +1278,188 @@ test('combat one-shots retain kill spacing, flyby precedes counter, swarm voices
   assert.ok(['wing_small_kill', 'wing_chain_kill', 'wing_ricochet', 'wing_impact']
     .flatMap(k => voicesFor(context, decoded[k])).filter(voice => !voice.stopped).length <= 5);
   assert.equal(voicesFor(context, decoded.wing_counter_open)[0].stopped, undefined);
+});
+
+test('Survivors music follows exact sortie boundaries and terminal outcomes', () => {
+  const track = (phase, tick) => survivorMusicTrack({ phase, tick });
+  assert.equal(track('title', 0), 'bgm_title');
+  assert.equal(track('playing', 240 * 60 - 1), 'bgm_combat_early');
+  assert.equal(track('draft', 240 * 60), 'bgm_combat_late');
+  assert.equal(track('chest', 480 * 60 - 1), 'bgm_combat_late');
+  assert.equal(track('playing', 480 * 60), 'bgm_ace');
+  assert.equal(track('clear', 480 * 60), 'bgm_victory');
+  for (const phase of ['lost', 'timeout', 'retreated']) assert.equal(track(phase, 480 * 60), 'bgm_defeat');
+});
+
+test('music crossfades, resumes its playhead, ducks independently for drafts and impacts, and finishes a stinger once', async t => {
+  const { instances, decoded } = sampleBrowser(t);
+  const audio = new CombatAudio(false, true);
+  audio.unlock(gesture);
+  const [context] = instances;
+  const state = { run: {}, phase: 'title', tick: 0, paused: false, hull: 120, maxHull: 120 };
+  audio.updateSurvivorAudio(state, true);
+  await finishDecoding();
+  audio.updateSurvivorAudio(state, true);
+  const [title] = voicesFor(context, decoded.bgm_title);
+  assert.ok(title.loop);
+  assert.equal(title.loopStart, 0.005);
+  assert.ok(Math.abs(title.loopEnd - 0.105) < 1e-9);
+
+  context.currentTime = 1;
+  state.phase = 'playing';
+  state.tick = 10;
+  audio.updateSurvivorAudio(state, true);
+  const [early] = voicesFor(context, decoded.bgm_combat_early);
+  const [track] = early.outputs;
+  const [music] = track.outputs;
+  const [duck] = music.outputs;
+  assert.equal(title.stopTime, 2.2);
+  assert.deepEqual(track.gain.values.at(-1), { target: 1, now: 2.2 });
+  assert.deepEqual(title.outputs[0].gain.values.at(-1), { target: 0, now: 2.2 });
+  assert.equal(music.gain.value, 0.22);
+  assert.equal(duck.outputs[0].type, 'lowpass');
+
+  context.currentTime = 2.233;
+  state.phase = 'draft';
+  audio.updateSurvivorAudio(state, true);
+  assert.equal(music.gain.targets.at(-1).target, 0.22 * 0.55);
+  audio.duckMusic(0.45, 0.18);
+  assert.equal(duck.gain.targets.at(-2).target, 0.45);
+  assert.equal(duck.gain.targets.at(-1).now, context.currentTime + 0.18);
+  audio.duckMusic(0.25, 0.30);
+  assert.equal(duck.gain.targets.at(-2).target, 0.25);
+  assert.equal(duck.gain.targets.at(-1).now, context.currentTime + 0.30);
+
+  audio.updateSurvivorAudio(state, false);
+  assert.ok(early.stopped);
+  context.currentTime = 4;
+  state.phase = 'playing';
+  audio.updateSurvivorAudio(state, true);
+  const [, resumed] = voicesFor(context, decoded.bgm_combat_early);
+  assert.ok(Math.abs(resumed.offset - 0.038) < 1e-9);
+  assert.equal(music.gain.targets.at(-1).target, 0.22);
+
+  await finishDecoding();
+  state.phase = 'clear';
+  audio.updateSurvivorAudio(state, true);
+  const [victory] = voicesFor(context, decoded.bgm_victory);
+  assert.equal(victory.loop, false);
+  victory.onended();
+  audio.updateSurvivorAudio(state, true);
+  assert.equal(voicesFor(context, decoded.bgm_victory).length, 1);
+});
+
+test('Survivors pickup XP ascends in semitones, caps at seven, and resets after an idle gap', async t => {
+  const { instances, decoded } = sampleBrowser(t);
+  const audio = new CombatAudio(false, true);
+  audio.unlock(gesture);
+  await finishDecoding();
+  const [context] = instances;
+  for (let pick = 0; pick < 10; pick++) {
+    context.currentTime = pick * 0.12;
+    audio.playPickupXp();
+  }
+  context.currentTime += 0.81;
+  audio.playPickupXp();
+  assert.deepEqual(voicesFor(context, decoded.pickup_xp).map(source => source.playbackRate.value),
+    [0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 0].map(step => 2 ** (step / 12)));
+});
+
+test('low-health audio scales and stops with healing or pausing, and the impact filter only affects Survivors', async t => {
+  const { instances, decoded } = sampleBrowser(t);
+  const audio = new CombatAudio(false, true);
+  audio.unlock(gesture);
+  await finishDecoding();
+  const [context] = instances;
+  const state = { run: {}, phase: 'playing', tick: 1, paused: false, hull: 31, maxHull: 120 };
+  audio.updateSurvivorAudio(state, true);
+  assert.equal(voicesFor(context, decoded.heartbeat_low).length, 0);
+  state.hull = 30;
+  audio.updateSurvivorAudio(state, true);
+  const [heartbeat] = voicesFor(context, decoded.heartbeat_low);
+  assert.ok(heartbeat.loop);
+  const [heartGain] = heartbeat.outputs;
+  const nearThreshold = heartGain.gain.targets.at(-1).target;
+  state.hull = 1;
+  audio.updateSurvivorAudio(state, true);
+  assert.ok(heartGain.gain.targets.at(-1).target > nearThreshold);
+  assert.equal(voicesFor(context, decoded.heartbeat_low).length, 1);
+  state.hull = 120;
+  audio.updateSurvivorAudio(state, true);
+  assert.equal(heartGain.gain.targets.at(-1).target, 0);
+  assert.ok(heartbeat.stopped);
+
+  context.currentTime = 3;
+  audio.muffleHit();
+  const [filter] = context.nodes.filter(node => node.type === 'lowpass');
+  assert.deepEqual(filter.frequency.values.slice(-2), [{ target: 700, now: 3 }, { target: 22000, now: 3.35 }]);
+  audio.play('hit');
+  const [bodyHit] = voicesFor(context, decoded.hit);
+  assert.equal(bodyHit.outputs[0].outputs[0].outputs[0], filter);
+  assert.equal(heartGain.outputs[0], context.master);
+
+  const legacy = new CombatAudio();
+  legacy.unlock(gesture);
+  legacy.muffleHit();
+  assert.equal(instances[1].nodes.filter(node => node.type === 'lowpass').length, 0);
+});
+
+test('weapon playback maps every base and evolved cue, and independently limits pitch, cooldown and polyphony', async t => {
+  const { instances, decoded } = sampleBrowser(t);
+  const audio = new CombatAudio(false, true);
+  audio.unlock(gesture);
+  await finishDecoding();
+  const [context] = instances;
+  const sourceFor = cue => voicesFor(context, decoded[cue]).at(-1);
+  for (const weapon of WEAPON_IDS) {
+    const name = weapon === 'bomb-bay' ? 'bomb' : weapon;
+    for (const evolved of [false, true]) {
+      context.currentTime++;
+      const cue = `wpn_${name}${evolved ? '_evo' : ''}`;
+      audio.playWeapon(weapon, evolved);
+      const source = sourceFor(cue);
+      assert.ok(source, cue);
+      assert.equal(source.outputs[0].gain.value, SFX_CUE_GAIN[cue]);
+      assert.ok(source.playbackRate.value >= 0.96 && source.playbackRate.value <= 1.04);
+      source.onended();
+    }
+  }
+
+  context.currentTime++;
+  const prior = context.started.length;
+  audio.playWeapon('twin', false);
+  audio.playWeapon('twin', true);
+  assert.equal(context.started.length - prior, 1, 'base and evolution share a cooldown for this weapon');
+  for (const weapon of WEAPON_IDS.slice(1)) audio.playWeapon(weapon, false);
+  assert.equal(context.started.length - prior, 8, 'different weapons can overlap up to the voice limit');
+  audio.stopWeapons();
+  audio.playWeapon('twin', false);
+  assert.equal(context.started.length - prior, 9, 'stopping a sortie clears active voices and cooldowns');
+});
+
+test('missing generated samples leave distinct weapon voices and an audible low-health loop', t => {
+  const { instances, userActivation } = browserAudio(t);
+  userActivation.hasBeenActive = true;
+  const audio = new CombatAudio(false, true);
+  audio.unlock(gesture);
+  const [context] = instances;
+  const state = { run: {}, phase: 'playing', tick: 1, paused: false, hull: 15, maxHull: 120 };
+  audio.updateSurvivorAudio(state, true);
+  const [heartbeat] = context.nodes.filter(node => node.kind === 'buffer-source' && node.loop);
+  assert.ok(heartbeat.buffer.getChannelData(0).some(value => Math.abs(value) > 0.05));
+  assert.equal(heartbeat.loopEnd, 2);
+
+  for (const weapon of WEAPON_IDS) for (const evolved of [false, true]) {
+    context.currentTime++;
+    audio.playWeapon(weapon, evolved);
+    context.nodes.filter(node => node.kind === 'buffer-source').at(-1).onended();
+  }
+  const shots = context.started.slice(1).map(buffer => buffer.getChannelData(0));
+  assert.equal(shots.length, 20);
+  for (const [index, samples] of shots.entries()) {
+    assert.ok(samples.some(value => Math.abs(value) > 0.025), `voice ${index}`);
+    assert.ok(samples.every(value => Math.abs(value) <= 1), `peak ${index}`);
+  }
+  const shapes = shots.map(samples => [...samples.slice(1300, 1312)].join(','));
+  assert.equal(new Set(shapes).size, 20);
 });

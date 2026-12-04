@@ -817,8 +817,10 @@ export class CockpitDisplay {
 
     const amberPulse = Math.floor(elapsed * 4) % 2 === 0 ? 1 : 0;
     const boostPulse = Math.floor(elapsed * 3) % 2 === 0 ? 1 : 0;
-    updateWarning(this.panels, this.caution[0], (warnings.terrain || warnings.boost === 'low') ? 1 + amberPulse : 0);
-    updateWarning(this.panels, this.caution[1], warnings.terrain ? (warnings.terrain === 'pullUp' ? 3 : 1) + amberPulse : 0);
+    // Survivors drops the master caution and terrain lamps; the boost lamp is status, not a warning.
+    const terrain = survivors ? null : warnings.terrain;
+    updateWarning(this.panels, this.caution[0], !survivors && (terrain || warnings.boost === 'low') ? 1 + amberPulse : 0);
+    updateWarning(this.panels, this.caution[1], terrain ? (terrain === 'pullUp' ? 3 : 1) + amberPulse : 0);
     updateWarning(this.panels, this.caution[2], warnings.boost === 'active' ? 3 + boostPulse : warnings.boost === 'low' ? 1 + amberPulse : 0);
     this.drawHull(state, elapsed, t, layout.compact, layout.panelScale);
 

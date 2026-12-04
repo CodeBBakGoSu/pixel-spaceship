@@ -9,9 +9,10 @@ test('the Survivors HUD supplies separate accessible meters and live combat read
   for (const id of ['xp', 'hp', 'encounter-hp']) {
     assert.match(markup, new RegExp(`id="survivor-${id}"[^>]*role="progressbar"`));
   }
-  for (const id of ['level', 'time', 'kills', 'credits', 'weapons', 'atk', 'def', 'aspd', 'spd']) {
+  for (const id of ['level', 'time', 'kills', 'credits', 'weapons', 'buffs', 'atk', 'def', 'aspd', 'spd']) {
     assert.match(markup, new RegExp(`id="survivor-${id}"`));
   }
+  assert.doesNotMatch(markup, /class="survivor-combat"/);
 });
 
 test('the HUD formats effective attack, armor, cooldown and movement multipliers from the run', () => {

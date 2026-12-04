@@ -37,7 +37,7 @@ test('every indexed weapon tune comfortably supports ranks one through seven', (
 });
 
 test('every weapon has a rescaled Lv1 hit and meaningful damage growth', () => {
-  const bases = { twin: 5, pods: 9, seeker: 8, rail: 32, flak: 18, ion: 9, drones: 12, phoenix: 10, 'bomb-bay': 40, arc: 16 };
+  const bases = { twin: 12, pods: 8, seeker: 8, rail: 24, flak: 18, ion: 9, drones: 10, phoenix: 10, 'bomb-bay': 24, arc: 14 };
   for (const [id, base] of Object.entries(bases)) {
     const tuning = WEAPONS[id].tuning;
     assert.equal(tuning.damage, base, id);
@@ -46,25 +46,25 @@ test('every weapon has a rescaled Lv1 hit and meaningful damage growth', () => {
     assert.ok(weaponDamage(start(id, 7), id, base) >= base * 1.5, id);
   }
   const twin = WEAPONS.twin.tuning;
-  assert.deepEqual(levels.map(level => weaponDamage(start('twin', level), 'twin', twin.damage)), [5, 7, 9, 11, 13, 15, 18]);
-  assert.deepEqual(levels.map(level => weaponCooldown(start('twin', level), 'twin', twin.cooldownTicks)), [30, 28, 26, 24, 22, 20, 18]);
+  assert.deepEqual(levels.map(level => weaponDamage(start('twin', level), 'twin', twin.damage)).map(Math.round), [12, 15, 15, 15, 17, 17, 20]);
+  assert.deepEqual(levels.map(level => weaponCooldown(start('twin', level), 'twin', twin.cooldownTicks)), [30, 30, 30, 26, 26, 26, 25]);
 });
 
-test('starter Twin fires one 5-damage bolt every 30 ticks, taking two hits for a gnat and five for a patrol', () => {
-  for (const [kind, hp, volleys] of [['gnat', 10, 2], ['patrol', 25, 5]]) {
+test('starter Twin fires one 12-damage bolt every 30 ticks, taking three hits for a Gnat and five for a patrol', () => {
+  for (const [kind, hp, volleys] of [['gnat', 26, 3], ['patrol', 60, 5]]) {
     const state = start('twin', 1);
     const target = makeEnemy(state, 0, 100, 1, kind, 0);
     state.enemies.push(target);
     assert.equal(target.hp, hp);
     for (let volley = 1; volley <= volleys; volley++) {
       acquireAndFire(state);
-      assert.deepEqual(state.shots.map(shot => [shot.kind, shot.damage]), [['twin', 5]]);
+      assert.deepEqual(state.shots.map(shot => [shot.kind, shot.damage]), [['twin', 12]]);
       assert.equal(state.twinAt - state.tick, 30);
       for (let tick = 0; tick < 30; tick++) {
         advanceShots(state, ground);
         state.tick++;
       }
-      assert.equal(target.hp, hp - volley * 5);
+      assert.equal(target.hp, Math.max(0, hp - volley * 12));
     }
   }
 });
@@ -91,12 +91,13 @@ test('a rank-seven Twin fan keeps three shots aimed at its distant primary targe
   for (const evolved of [false, true]) {
     const state = start('twin', 7);
     if (evolved) state.run.evolutions.twin = 'aurora-gatling';
-    const target = spawn(state, 0, 300);
+    const target = spawn(state, 0, 150);
+    target.hp = 300;
     acquireAndFire(state);
     assert.equal(state.shots.length, 5);
     for (; state.tick < 37; state.tick++) advanceShots(state, ground);
     const centralShots = WEAPONS.twin.tuning.barrels[6] - 2;
-    assert.ok(Math.abs(target.hp - (100 - centralShots * weaponDamage(state, 'twin', WEAPONS.twin.tuning.damage))) < 1e-9);
+    assert.ok(Math.abs(target.hp - (300 - centralShots * weaponDamage(state, 'twin', WEAPONS.twin.tuning.damage))) < 1e-9);
   }
 });
 
@@ -106,12 +107,12 @@ test('Wing Pods widen acquisition and scale each flank and rear volley independe
     const state = start('pods', level);
     spawn(state, -65, -12);
     spawn(state, 65, -12);
-    spawn(state, 0, -90);
+    spawn(state, 0, -80);
     acquireAndFire(state);
     assert.equal(state.shots.length, totals[level - 1]);
     assert.ok(state.shots.every(shot => (shot.pierce?.remaining ?? 1) === (level >= 6 ? 2 : 1)));
   }
-  for (const [distance, rank] of [[145, 3], [184, 7]]) {
+  for (const [distance, rank] of [[100, 3], [120, 7]]) {
     for (const level of [rank - 1, rank]) {
       const state = start('pods', level);
       const far = spawn(state, distance, 0);
@@ -128,7 +129,7 @@ test('Seeker counts and blast radii rise at separate ranks', () => {
     spawn(state, 0, 80);
     advanceRangedWeapons(state, ground);
     assert.equal(state.shots.length, [3, 4, 4, 5, 6, 6, 8][level - 1]);
-    assert.ok(state.shots.every(shot => shot.radius === [24, 24, 31.2, 31.2, 31.2, 38.4, 38.4][level - 1]));
+    assert.ok(state.shots.every(shot => shot.radius === WEAPONS.seeker.tuning.radius[level - 1]));
   }
 });
 
@@ -144,7 +145,7 @@ test('Rail adds width and reach with a delayed pulse and a timed damaging afterg
     const beams = state.weaponFx.filter(fx => fx.kind === 'rail-beam');
     assert.deepEqual(beams.map(fx => fx.from.alt), [mid]);
     assert.ok(beams.every(fx => fx.radius === (level === 1 ? 6 : level < 7 ? 9 : 12)
-      && fx.to.z === (level < 4 ? 450 : 562.5)));
+      && fx.to.z === (level < 4 ? 260 : 320)));
     assert.equal(state.railRepeatAt, level < 6 ? undefined : 72);
     const newTarget = spawn(state, 0, 90);
     state.tick = 55;
@@ -164,20 +165,20 @@ test('Rail adds width and reach with a delayed pulse and a timed damaging afterg
 test('Flak separates shell count, burst radius, and fragments without exceeding the player shot budget', () => {
   for (const level of levels) {
     const state = start('flak', level);
-    spawn(state, 0, 175);
+    spawn(state, 0, 115);
     advanceRangedWeapons(state, ground);
     const count = [1, 1, 2, 2, 2, 3, 3][level - 1];
     const fragments = level < 4 ? 0 : level < 7 ? 6 : 12;
     assert.equal(state.shots.length, count);
     assert.ok(state.shots.every(shot => shot.fragmentCount === fragments
-      && shot.radius === (level < 2 ? 44 : level < 5 ? 50.6 : 57.2)));
+      && shot.radius === (level < 2 ? 32 : level < 5 ? 37 : 42)));
     if (level === 7) {
       for (let i = 0; i < PLAYER_SHOT_LIMIT - 5; i++) state.shots.push({
         kind: 'twin', x: 1, z: -1000, alt: mid, vx: 0, vz: 1,
         life: 5, volley: 0, nearMiss: false, lockId: null, damage: 0,
       });
     }
-    for (; state.tick <= 35; state.tick++) advanceShots(state, ground);
+    for (; state.tick <= 35 && state.shots.some(shot => shot.kind === 'flak-shell'); state.tick++) advanceShots(state, ground);
     const shards = state.shots.filter(shot => shot.kind === 'flak-shard');
     if (level < 7) assert.equal(shards.length, count * fragments);
     else assert.ok(shards.length > 0 && state.shots.length <= PLAYER_SHOT_LIMIT);
@@ -191,7 +192,7 @@ test('Ion Wake has separate lanes and levels widen hits, extend life, and pull s
     state.pickups = [{ id: 501, x: 12, z: -18, alt: mid, xp: 1, born: 0 }];
     advanceSupportWeapons(state, ground);
     assert.equal(state.ionWake.length, level < 4 ? 1 : level < 7 ? 2 : 3);
-    assert.ok(state.ionWake.every(mote => mote.until === (level < 2 ? 240 : 300)));
+    assert.ok(state.ionWake.every(mote => mote.until === (level < 2 ? 180 : 240)));
     assert.equal(atWideEdge.hp < 100, level >= 4);
     assert.equal(!!state.pickups[0].pulling, level >= 5);
     if (level >= 4) assert.deepEqual(state.ionWake.filter(mote => mote.lane).map(mote => mote.x), [-12, 12]);
@@ -233,7 +234,7 @@ test('Orbit Drones remain independent, gain their own ranged fire, and split int
     advanceSupportWeapons(state, ground);
     assert.equal(state.orbitDrones.length, [2, 3, 3, 4, 4, 5, 6][level - 1]);
     const radii = new Set(state.orbitDrones.map(drone => Math.round(Math.hypot(drone.x, drone.z))));
-    assert.deepEqual([...radii], level < 3 ? [36] : level < 7 ? [45] : [45, 32]);
+    assert.deepEqual([...radii], level < 3 ? [28] : level < 7 ? [36] : [36, 26]);
     assert.equal(state.shots.some(shot => shot.kind === 'drone-bolt'), level >= 5);
   }
 });
@@ -244,7 +245,7 @@ test('Phoenix and Bomb Bay change count, lifetime, radius and lingering fire as 
     advanceAutoOrdnance(phoenix, false);
     assert.equal(phoenix.flares.length, [1, 1, 2, 2, 3, 3, 4][level - 1]);
     assert.ok(phoenix.flares.every(flare => flare.lifeTicks === (level < 2 ? 120 : 180)
-      && (flare.spread ?? 0) === (level < 4 ? 0 : level < 6 ? 26 : 39)));
+      && (flare.spread ?? 0) === (level < 4 ? 0 : level < 6 ? 20 : 30)));
     const bay = start('bomb-bay', level);
     advanceAutoOrdnance(bay, false);
     while (bay.nextBayDrop !== null) {
@@ -252,7 +253,7 @@ test('Phoenix and Bomb Bay change count, lifetime, radius and lingering fire as 
       advanceAutoOrdnance(bay, false);
     }
     assert.equal(bay.rearBombs.length, [1, 1, 2, 2, 3, 3, 4][level - 1]);
-    assert.ok(bay.rearBombs.every(bomb => bomb.radius === (level < 2 ? 68 : level < 4 ? 78.2 : 88.4)));
+    assert.ok(bay.rearBombs.every(bomb => bomb.radius === (level < 2 ? 46 : level < 4 ? 54 : 62)));
     bay.rearBombs = [bay.rearBombs[0]];
     Object.assign(bay.rearBombs[0], { born: bay.tick, alt: 36 });
     advanceRearBombs(bay, ground);
@@ -276,8 +277,8 @@ test('Arc scales jumps, endpoint bursts, and two distinct chains', () => {
   for (const level of levels) {
     const state = start('arc', level);
     for (let i = 0; i < 8; i++) {
-      spawn(state, -67, 78 + i * 63);
-      spawn(state, 67, 78 + i * 63);
+      spawn(state, -50, 60 + i * 55);
+      spawn(state, 50, 60 + i * 55);
     }
     advanceRangedWeapons(state, ground);
     const links = state.weaponFx.filter(fx => fx.kind === 'arc-link');

@@ -468,6 +468,19 @@ test('VFX lifecycle hides menus and guide while allowing only an actual terminal
   assert.equal(sortieVfxMode({ ...final, boss: { defeatedAt: null, hp: 10 } }), null);
 });
 
+test('a major impact released after a visual hold begins with an expanding burst', () => {
+  const event = { id: 9, tick: 30, position: { x: 50, z: 50, alt: 125 } };
+  const radii = afterHold => {
+    const vfx = new SortieVfx(TICKS_PER_SECOND), rendered = context();
+    vfx.bossDefeated(event, afterHold);
+    vfx.draw(rendered, state(event.tick), point => ({ x: point.x, y: point.z }), () => 0, null);
+    return rendered.arcs.map(arc => arc[2]);
+  };
+  assert.equal(radii(false).length, 1, 'Legacy begins with one contracting ring');
+  const [outer, inner] = radii(true);
+  assert.ok(outer > inner && inner > 0, 'released impacts show both expanding rings immediately');
+});
+
 test('boss defeat, deduplication, cleanup and expiry stay bounded', () => {
   const vfx = new SortieVfx(TICKS_PER_SECOND), position = { x: 3, z: 4, alt: 5 };
   vfx.bossDefeated({ id: 9, tick: 10, position });

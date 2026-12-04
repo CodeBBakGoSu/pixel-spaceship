@@ -8,15 +8,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.survivor-xp {
-  position: absolute;
-  left: var(--survivor-xp-x);
-  top: var(--survivor-xp-y);
-  width: var(--survivor-xp-w);
-  height: var(--survivor-xp-h);
-  border-bottom: 1px solid #75b7ba;
-}
-
 .survivor-meter {
   --survivor-track: #243a4d;
   --survivor-ink: #91e6aa;
@@ -37,47 +28,55 @@
 
 #survivor-xp {
   --survivor-ink: linear-gradient(90deg, #297b95, #64ded6);
-  height: 100%;
+  position: absolute;
+  left: var(--survivor-xp-x);
+  top: var(--survivor-xp-y);
+  width: var(--survivor-xp-w);
+  height: var(--survivor-xp-h);
+}
+
+.survivor-panel {
+  position: absolute;
+  left: var(--survivor-panel-x);
+  top: var(--survivor-panel-y);
+  width: var(--survivor-panel-w);
+  height: var(--survivor-panel-h);
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 3px;
+  padding: 4px 8px;
+  border: 1px solid #648c96;
+  background: #0d1929f5;
+  box-shadow: inset 0 1px #45646f, 0 2px #07111b90;
+  container-type: inline-size;
 }
 
 #survivor-level {
-  position: absolute;
-  top: 50%;
-  left: calc(env(safe-area-inset-left, 0px) + 8px);
-  transform: translateY(-50%);
-  padding: 2px 8px;
-  border: 1px solid #f6cb83;
-  background: #182835;
+  padding: 4px 6px;
+  border: 1px solid #8b7859;
+  background: #292733;
   color: #ffe2a0;
   font-size: 12px;
   white-space: nowrap;
 }
 
 .survivor-status {
-  position: absolute;
-  left: var(--survivor-status-x);
-  top: var(--survivor-status-y);
-  width: var(--survivor-status-w);
-  height: var(--survivor-status-h);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: auto minmax(0, 1fr) repeat(3, minmax(42px, .38fr));
   align-items: center;
-  border: 1px solid #61818a;
-  background: #0d1929f5;
-  box-shadow: inset 0 2px #294452, 2px 2px #07111b7d;
+  gap: 8px;
 }
 
-.survivor-status > div {
+.survivor-readout {
   display: grid;
   place-items: center;
-  gap: 2px;
-  padding-inline: 2px;
+  gap: 1px;
+  border-left: 1px solid #355061;
   white-space: nowrap;
 }
 
-.survivor-status > div + div { border-left: 1px solid #415966; }
-.survivor-status span { color: #afcbd3; font-size: 10px; }
-.survivor-status :is(strong, time) { font-size: 17px; font-weight: 700; }
+.survivor-readout span, #survivor-hp-label { color: #afcbd3; font-size: 9px; }
+.survivor-readout :is(strong, time) { font-size: 15px; font-weight: 700; }
 #survivor-time { color: #ffdfaa; }
 #survivor-credits { color: #f1d584; }
 
@@ -109,71 +108,81 @@
 #survivor-encounter-value { color: #ffdbbd; font-size: clamp(9px, 2.2vw, 12px); white-space: nowrap; }
 #survivor-encounter-hp { --survivor-ink: #f1826b; --survivor-track: #623943; height: 7px; }
 
-.survivor-combat {
-  position: absolute;
-  left: var(--survivor-combat-x);
-  top: var(--survivor-combat-y);
-  width: var(--survivor-combat-w);
-  height: var(--survivor-combat-h);
-  display: grid;
-  grid-template-columns: minmax(116px, 1fr) minmax(150px, auto) minmax(220px, 1.2fr);
+.survivor-loadout {
+  --gear-size: 27px;
+  display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 12px;
-  border: 1px solid #648c96;
-  border-top: 2px solid #88bdc6;
-  background: #0e1b2bf5;
-  box-shadow: 0 2px #09131d, inset 0 2px #213649;
+  justify-content: space-between;
+  gap: 6px;
+  border-top: 1px solid #355061;
+  padding-top: 3px;
 }
 
 .survivor-hull { min-width: 0; }
-.survivor-hull-line { display: flex; align-items: baseline; gap: 6px; margin-bottom: 5px; white-space: nowrap; }
-#survivor-hp-value { margin-left: auto; font-size: 14px; color: #e7ffe9; }
+.survivor-hull-line { display: flex; align-items: baseline; gap: 4px; margin-bottom: 3px; white-space: nowrap; }
+#survivor-hp-value { margin-left: auto; font-size: 13px; color: #e7ffe9; }
 #survivor-shield { color: #9be8e8; font-size: 9px; }
-#survivor-hp { height: 8px; }
+#survivor-hp { height: 7px; }
 #survivor-hp[data-tone="low"] { --survivor-ink: #ffc477; }
 #survivor-hp[data-tone="critical"] { --survivor-ink: #ff8883; }
 
-#survivor-weapons {
+.survivor-gear { display: flex; align-items: center; }
+.survivor-gear ul {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 3px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-#survivor-weapons li { position: relative; width: 34px; height: 34px; }
-#survivor-weapons img { display: block; width: 100%; height: 100%; }
-#survivor-weapons span {
+#survivor-buffs:not(:empty) { margin-left: 5px; padding-left: 5px; border-left: 1px solid #355061; }
+.survivor-gear li {
+  position: relative;
+  width: var(--gear-size);
+  height: var(--gear-size);
+  background: #16283b;
+  box-shadow: inset 0 0 0 1px #365469;
+}
+#survivor-buffs li { background: #142d31; box-shadow: inset 0 0 0 1px #3f6261; }
+.survivor-gear img { display: block; width: 100%; height: 100%; }
+.survivor-gear span {
   position: absolute;
   right: 0;
   bottom: 0;
-  min-width: 13px;
-  padding: 1px 2px;
-  border: 1px solid #a3cbd0;
+  min-width: 10px;
+  padding: 0 1px;
+  border: 1px solid #729aa8;
   background: #102035;
   color: #f4ffff;
-  font-size: 10px;
+  font-size: 9px;
   text-align: center;
 }
-#survivor-weapons [data-evolved="true"] span { border-color: #ffd58e; color: #ffd58e; }
+#survivor-buffs span { border-color: #5b9483; color: #bbf1ce; }
+.survivor-gear [data-evolved="true"] { box-shadow: inset 0 0 0 1px #e0af69; }
+.survivor-gear [data-evolved="true"] span { border-color: #e0af69; color: #ffd58e; }
+.survivor-gear [data-evolved="true"]::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 4px;
+  height: 4px;
+  background: #ffd58e;
+  transform: rotate(45deg);
+}
 
-.survivor-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 0; }
+.survivor-stats { display: grid; grid-template-columns: repeat(4, minmax(42px, 1fr)); gap: 3px; margin: 0; }
 .survivor-stats > div {
   display: grid;
-  gap: 3px;
   justify-items: center;
   min-width: 0;
-  padding: 4px 2px;
+  padding: 1px 2px;
   border: 1px solid #37566a;
   background: #152a3d;
   white-space: nowrap;
 }
-.survivor-stats dt { color: #addce1; font-size: 10px; }
-.survivor-stats dd { margin: 0; color: #e3f6f6; font-weight: bold; }
+.survivor-stats dt { color: #addce1; font-size: 9px; }
+.survivor-stats dd { margin: 0; color: #e3f6f6; font-size: 11px; font-weight: bold; }
 
 .experience.survivor-mode .legacy-readout { display: none; }
 .experience.survivor-mode .hud .numeric-hud {
@@ -190,32 +199,11 @@
 .survivor-mode .hud-clock { grid-column: auto; padding: 0; }
 .survivor-mode .hud-keys { gap: 4px; }
 .experience.survivor-mode:not(.phone-layout) .audio-toggle:not([hidden]) {
-  left: calc(var(--hud-x) + var(--hud-w) + 5px);
-  top: calc(var(--hud-y) - 39px);
-}
-.experience.survivor-mode:not(.phone-layout):not(.cockpit-view) .help {
-  bottom: calc(100% - var(--survivor-combat-y) + 5px);
-}
-.experience.survivor-mode:not(.phone-layout):not(.cockpit-view) .rear-bomb-marker {
-  bottom: calc(100% - var(--survivor-combat-y) + 26px);
-}
-.experience.survivor-mode:not(.phone-layout):not(.cockpit-view) .rear-danger-cue {
-  bottom: calc(100% - var(--survivor-combat-y) + 48px);
+  left: calc(var(--radar-x) + var(--radar-w) - 34px);
+  top: var(--hud-y);
 }
 .experience.survivor-mode.phone-layout .hud .numeric-hud { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .phone-layout.survivor-mode :is(.hud-view, .hud-clock) { display: none; }
-.experience.survivor-mode.phone-layout .rear-bomb-marker {
-  bottom: calc(100% - var(--survivor-flight-bottom) + 21px);
-}
-.experience.survivor-mode.phone-layout:not(.cockpit-view) .rear-danger-cue {
-  bottom: calc(100% - var(--survivor-flight-bottom) + 43px);
-}
-.experience.survivor-mode.phone-layout:not(.cockpit-view) .combat-feedback-line {
-  bottom: calc(100% - var(--survivor-flight-bottom) + 67px);
-}
-.experience.survivor-mode.phone-layout:not(.cockpit-view) .view-tag {
-  bottom: calc(100% - var(--survivor-flight-bottom) + 4px);
-}
 .experience.survivor-mode.phone-portrait:not(.cockpit-view) .flight-message {
   top: calc(var(--objective-y) + var(--objective-h) + 8px);
   bottom: auto;
@@ -239,47 +227,40 @@
 
 .guide-open #survivor-hud { visibility: hidden; }
 
-@media (max-width: 619px) and (orientation: portrait) {
+@media (max-width: 880px) {
   .experience.survivor-mode .hud .numeric-hud { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .experience.survivor-mode:not(.phone-layout) .audio-toggle:not([hidden]) {
-    left: auto;
-    right: calc(env(safe-area-inset-right, 0px) + 8px);
-    top: var(--survivor-status-y);
-    width: 44px;
-    height: var(--survivor-status-h);
-  }
   .survivor-mode :is(.hud-view, .hud-clock) { display: none; }
-  .survivor-status :is(strong, time) { font-size: 16px; }
-  .survivor-encounter:not([hidden]) { padding-block: 2px; }
-  .survivor-combat {
-    grid-template-columns: minmax(100px, 1fr) auto;
-    grid-template-rows: 29px 1fr;
-    gap: 3px 9px;
-    padding: 3px 7px;
-  }
-  #survivor-weapons li { width: 28px; height: 28px; }
-  #survivor-hp-value { font-size: 12px; }
-  .survivor-hull-line { margin-bottom: 3px; }
-  #survivor-hp { height: 6px; }
-  .survivor-stats { grid-column: 1 / -1; }
-  .survivor-stats > div {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 2px;
-    padding: 3px 4px;
-  }
-  .survivor-stats dd { font-size: 11px; }
 }
 
-@media (max-height: 479px) and (orientation: landscape) {
-  .survivor-status span { font-size: 9px; }
-  .survivor-status :is(strong, time) { font-size: 15px; }
+@media (max-height: 479px) {
+  .experience.survivor-mode.phone-layout .radio canvas { width: 34px; height: 34px; }
+  .experience.survivor-mode.phone-layout .radio strong { font-size: 10px; line-height: 11px; margin: 0 0 2px; }
+  .experience.survivor-mode.phone-layout .radio p { font-size: 10px; line-height: 12px; }
+  .survivor-panel { gap: 2px; padding: 2px 6px; }
+  .survivor-loadout { --gear-size: 22px; padding-top: 1px; }
+  .survivor-readout :is(strong, time) { font-size: 12px; }
   .survivor-encounter:not([hidden]) { padding-block: 2px; gap: 2px; }
   #survivor-encounter-hp { height: 5px; }
-  .survivor-combat { grid-template-columns: minmax(98px, 1fr) minmax(118px, auto) minmax(192px, 1.2fr); gap: 7px; padding: 3px 7px; }
-  #survivor-weapons li { width: 27px; height: 27px; }
-  .survivor-stats > div { gap: 1px; padding: 2px; }
+  .survivor-stats { line-height: 1; }
+  .survivor-stats dt { font-size: 8px; }
+  .survivor-stats dd { font-size: 10px; }
+}
+
+@container (max-width: 400px) {
+  .survivor-loadout { --gear-size: 23px; gap: 4px; }
+  .survivor-gear ul { gap: 2px; }
+  #survivor-buffs:not(:empty) { margin-left: 3px; padding-left: 3px; }
+  .survivor-status { gap: 4px; }
+  #survivor-hp-value, .survivor-readout :is(strong, time) { font-size: 12px; }
+  .survivor-stats { grid-template-columns: repeat(4, minmax(29px, 1fr)); gap: 1px; }
+  .survivor-stats dd { font-size: 10px; }
+}
+
+@container (max-width: 315px) {
+  .survivor-loadout { --gear-size: 18px; }
+  #survivor-level { font-size: 11px; padding-inline: 3px; }
+  .survivor-hull-line { gap: 2px; }
+  #survivor-hp-value { font-size: 11px; }
 }
 
 #wing-focus, #wing-bracket {

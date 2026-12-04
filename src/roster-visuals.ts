@@ -13,10 +13,11 @@ import { BANDS, clamp, FLAK_RADIUS } from './stage-combat.ts';
 import type { Enemy, Position, StageState } from './stage-types.ts';
 
 const SIGNAL_COLORS = {
-  gun: 0xffac85, missile: 0xff655d, roll: 0xe6a7ff, snipe: 0xff77ae, flak: 0xffca68,
-  tail: 0xff8775, strafe: 0xace5ff, dive: 0xffd99b, mine: 0xffb978, aegis: 0x9ff8ff,
-  carrier: 0xffda83, gnat: 0xffecbf,
-  charge: 0xffa36f, crossing: 0x8edcff, pass: 0xc1a7ff, repair: 0x9effba,
+  // Crimson-magenta family, separated by brightness so each tell still pops over blue sky and sea.
+  gun: 0xff7a98, missile: 0xff244c, roll: 0xffb3d1, snipe: 0xff5c8a, flak: 0xffd6e0,
+  tail: 0xff6f8f, strafe: 0xffc2d4, dive: 0xffe0ea, mine: 0xff8fb0, aegis: 0xff9ec0,
+  carrier: 0xffd6e0, gnat: 0xffecf2,
+  charge: 0xff3d6a, crossing: 0xff9ec0, pass: 0xe8b8ff, repair: 0xffd6e0,
 } as const;
 const DESKTOP_GNAT_MARKS = Math.ceil(SWARM_CAPS.desktop / 10);
 const MOBILE_GNAT_MARKS = Math.ceil(SWARM_CAPS.mobile / 10);
@@ -38,7 +39,7 @@ export class RosterVisuals {
   );
   private readonly shields = new InstancedMesh(
     new CylinderGeometry(1, 1, 2, 14, 1, true, Math.PI - ROSTER.aegis.shieldHalfAngle, 2 * ROSTER.aegis.shieldHalfAngle),
-    new MeshBasicMaterial({ color: 0x70f1ff, transparent: true, opacity: 0.25, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
+    new MeshBasicMaterial({ color: 0xff5c8a, transparent: true, opacity: 0.25, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
     ENEMY_KINDS.aegis.cap,
   );
   private readonly positions = new BufferAttribute(new Float32Array(CUE_VERTEX_LIMIT * 3), 3).setUsage(DynamicDrawUsage);
@@ -66,7 +67,7 @@ export class RosterVisuals {
     this.rings.instanceMatrix.setUsage(DynamicDrawUsage);
     this.rings.setColorAt(0, this.paint);
     this.rings.instanceColor!.setUsage(DynamicDrawUsage);
-    for (let i = 0; i < 4; i++) this.afterburner.setColorAt(i, this.paint.setHex(i < 2 ? 0xff7840 : 0xffdfac));
+    for (let i = 0; i < 4; i++) this.afterburner.setColorAt(i, this.paint.setHex(i < 2 ? 0xff244c : 0xffd6e0));
 
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', this.positions);
@@ -130,7 +131,7 @@ export class RosterVisuals {
     this.shields.setMatrixAt(this.shieldCount++, this.transform.matrix);
 
     const angle = ROSTER.aegis.shieldHalfAngle, steps = 10;
-    this.paint.setHex(charging ? 0xe2ffff : SIGNAL_COLORS.aegis);
+    this.paint.setHex(charging ? 0xffe6ee : SIGNAL_COLORS.aegis);
     let previousX = x + Math.sin(yaw - angle) * SHIELD_RADIUS;
     let previousZ = z + Math.cos(yaw - angle) * SHIELD_RADIUS;
     const y = alt + SHIELD_HALF_HEIGHT;
@@ -197,7 +198,7 @@ export class RosterVisuals {
     const alt = plane === undefined ? boss.alt : plane + 1;
     this.ace.position.set(boss.x, alt, -boss.z);
     this.ace.rotation.set(boss.pitch, -boss.yaw, boss.roll ? rollAttitude(boss.roll) : -boss.bank, 'YXZ');
-    this.ace.material.color.setHex(boss.defeatedAt !== null ? 0xa39088 : boss.hitUntil > state.tick ? 0xfff0ac : 0xffffff);
+    this.ace.material.color.setHex(boss.defeatedAt !== null ? 0xa39088 : boss.hitUntil > state.tick ? 0xffe6ee : 0xffffff);
     this.afterburner.visible = boss.boosting && boss.hp > 0;
     if (this.afterburner.visible) {
       const length = !reducedMotion && state.tick % 4 < 2 ? 9 : 11;

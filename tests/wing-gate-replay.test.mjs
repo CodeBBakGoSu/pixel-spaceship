@@ -12,6 +12,8 @@ function flyThroughFirstGate(seed, clearance) {
   const ground = (x, z) => world.height(x, z);
   const state = createStage(parseStageOptions(`?mode=survivors&autoplay=1&view=chase&seed=${seed}`), ground);
   const pilot = createBot('skilled', seed);
+  // Keep the pilot airborne through the tougher opening; only the barrier contact is measured.
+  state.hull = state.maxHull = 1000;
   let warning, damage = 0, counter;
   const events = {
     wingCue(cue) {

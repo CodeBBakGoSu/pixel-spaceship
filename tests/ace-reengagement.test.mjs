@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ACE } from '../src/data/ace.ts';
-import { TWIN_VOLLEYS, WEAPONS } from '../src/data/items.ts';
+import { TWIN_VOLLEYS } from '../src/data/items.ts';
 import { CRUISE_SPEED } from '../src/flight.ts';
 import { flightCeiling } from '../src/maneuvers.ts';
 import { aceReengagementCadence, advanceAce, makeAce } from '../src/ace.ts';
-import { acquireAndFire, advanceShots, angleTo, BOLT_SPEED, HIT_WINDOW, hurtAce, MAX_ALTITUDE, TICKS_PER_SECOND, TWIN_CONE } from '../src/stage-combat.ts';
+import { ACE_LOCK_RANGE, acquireAndFire, advanceShots, angleTo, BOLT_SPEED, HIT_WINDOW, hurtAce, MAX_ALTITUDE, TICKS_PER_SECOND, TWIN_CONE } from '../src/stage-combat.ts';
 import { segmentSphereIntersection3d } from '../src/spatial.ts';
 import { createStage, parseStageOptions, RUN_BOSS_TICK, RUN_END_TICK, stepStage } from '../src/stage.ts';
 import { trySpendThreat } from '../src/threat-budget.ts';
@@ -53,7 +53,7 @@ function twinCollisionOpportunityTime(state, spawnTick, groundFn = ground) {
   if (!ace || ace.entry) return null;
   const dx = ace.x - player.x, dz = ace.z - player.z;
   const range = Math.hypot(dx, dz);
-  if (range > WEAPONS.twin.tuning.range || Math.abs(angleTo(player.yaw, dx, dz)) > TWIN_CONE
+  if (range > ACE_LOCK_RANGE || Math.abs(angleTo(player.yaw, dx, dz)) > TWIN_CONE
     || Math.abs(ace.alt - player.altitude) > HIT_WINDOW) return null;
 
   const lead = range / BOLT_SPEED;

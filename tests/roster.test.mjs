@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PHASES } from '../src/data/phases.ts';
+import { SURVIVOR_ENEMY_STATS } from '../src/enemy-kinds.ts';
 import { aegisBlocks } from '../src/data/roster.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { advanceEnemyHazards, advanceShots } from '../src/stage-combat.ts';
@@ -133,6 +134,6 @@ test('an elite Carrier launches its warned wave only into available Gnat slots',
   advanceEnemies(state, ground, undefined, (...args) => counts.push(args));
   const gnats = state.enemies.filter(enemy => enemy.kind === 'gnat');
   assert.equal(gnats.length, 2);
-  assert.ok(gnats.every(enemy => enemy.band === carrier.band && enemy.hp === 10));
+  assert.ok(gnats.every(enemy => enemy.band === carrier.band && enemy.hp === SURVIVOR_ENEMY_STATS.gnat.hp));
   assert.deepEqual(counts, [[2, 2, true]]);
 });

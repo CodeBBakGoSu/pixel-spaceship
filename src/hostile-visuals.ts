@@ -28,10 +28,10 @@ const BAND_FRAGMENT = /* glsl */`
     ${STEPPED_HAZE_GLSL}
   #endif
   vec3 bandColor(float tone) {
-    if (tone < 0.5) return vec3(1.0, 0.095, 0.054);
-    if (tone < 1.5) return vec3(0.15, 0.27, 0.41);
-    if (tone < 2.5) return vec3(0.25, 0.15, 0.34);
-    return vec3(0.18, 0.27, 0.29);
+    if (tone < 0.5) return vec3(1.0, 0.14, 0.30);
+    if (tone < 1.5) return vec3(0.40, 0.20, 0.32);
+    if (tone < 2.5) return vec3(0.24, 0.13, 0.22);
+    return vec3(0.30, 0.22, 0.30);
   }
   float rangeFade() {
     #ifdef FOG_EXP2
@@ -128,14 +128,14 @@ function glyphBatch(data: InstancedInterleavedBuffer, topPlane: IUniform<number>
           opacity = 0.89 * power;
         } else {
           if (distanceToEdge > 1.48) discard;
-          vec3 outer = tone < 0.5 ? color : tone < 4.5 ? vec3(1.0, 0.34, 0.07)
-            : tone < 5.5 ? vec3(1.0, 0.16, 0.068) : vec3(0.32, 0.75, 0.91);
+          vec3 outer = tone < 0.5 ? color : tone < 4.5 ? vec3(1.0, 0.36, 0.60)
+            : tone < 5.5 ? vec3(1.0, 0.14, 0.30) : vec3(0.32, 0.75, 0.91);
           if (distanceToEdge > 1.0) {
             color = outer;
             light = (distanceToEdge < 1.19 ? 0.24 : 0.089) * power;
           } else {
-            vec3 ember = tone < 0.5 ? vec3(1.0, 0.26, 0.18) : mix(outer, vec3(1.0), 0.42);
-            color = distanceToEdge < 0.35 ? vec3(1.0, 0.80, 0.64)
+            vec3 ember = tone < 0.5 ? vec3(1.0, 0.36, 0.54) : mix(outer, vec3(1.0), 0.42);
+            color = distanceToEdge < 0.35 ? vec3(1.0, 0.84, 0.88)
               : distanceToEdge < 0.6 ? ember : outer * (distanceToEdge > 0.87 ? 0.69 : 1.0);
             opacity = power;
           }

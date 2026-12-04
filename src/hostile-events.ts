@@ -1,5 +1,6 @@
 import type { HostileShape } from './data/hostile-fire.ts';
 import type { EnemyKind } from './enemy-kinds.ts';
+import type { WeaponId } from './data/items.ts';
 import type { StageState, Ace, Enemy, AceTell, PickupCollectedEvent, PickupEvent, Position, Shot } from './stage-types.ts';
 
 export type { PickupCollectedEvent, PickupEvent } from './stage-types.ts';
@@ -22,6 +23,7 @@ export type WingCombatCue = {
 /** Observers only. These events and their bookkeeping are outside the saved simulation state. */
 export type CombatEvents = {
   wingCue?(cue: WingCombatCue): void;
+  weaponFired?(id: WeaponId, evolved: boolean): void;
   muzzle?(shot: Shot, shape: HostileShape, x: number, z: number, alt: number): void;
   impact?(shot: Shot, x: number, z: number, alt: number): void;
   graze?(shot: Shot, x: number, z: number, alt: number): void;
@@ -37,6 +39,10 @@ export type CombatEvents = {
   aceDefeated?(event: AceDefeatEvent): void;
   aceArrival?(): void;
 };
+
+export function emitWeaponFire(state: StageState, events: CombatEvents | undefined, id: WeaponId): void {
+  if (state.run) events?.weaponFired?.(id, !!state.run.evolutions[id]);
+}
 
 // Deep weapon paths share the current tick's optional observer. Never store callbacks in a checkpoint.
 const wingObservers = new WeakMap<StageState, NonNullable<CombatEvents['wingCue']>>();

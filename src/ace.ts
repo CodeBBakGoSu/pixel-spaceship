@@ -1,11 +1,10 @@
 import { openWingCounter } from './wing-combat.ts';
 import { ACE, ACE_PHASES } from './data/ace.ts';
-import { WEAPONS } from './data/items.ts';
 import { adjacentBand, bandAltitude, bandDistance, fixedBand, playerBand, SKIM, SKIM_BAND, type FlightBand } from './bands.ts';
 import { HEAT_TIERS } from './data/meta.ts';
 import { ROLLS } from './data/roll.ts';
 import { WORLD_SITES, WORLD_TERRAIN } from './data/world.ts';
-import { ENEMY_KINDS } from './enemy-kinds.ts';
+import { ENEMY_KINDS, survivorLevelScale } from './enemy-kinds.ts';
 import { advanceBank, advanceBankDrive, advanceBankDrop, bankThrustFactor, bankYawRate, BOOST_SPEED, CRUISE_SPEED } from './flight.ts';
 import { flightCeiling } from './maneuvers.ts';
 import { planFlyIn, sampleFlyIn } from './fly-in.ts';
@@ -14,7 +13,7 @@ import type { CombatEvents } from './hostile-events.ts';
 import { findRally } from './reach.ts';
 import { rollAltitude, rollLateralStep } from './roll.ts';
 import { enemyLimit } from './spawn-director.ts';
-import { aceProjectileSpeed, angleTo, clamp, fireAceSalvo, HIT_WINDOW, impactTime, inBand, MAX_ALTITUDE, STEP, TWIN_CONE,
+import { ACE_LOCK_RANGE, aceProjectileSpeed, angleTo, clamp, fireAceSalvo, HIT_WINDOW, impactTime, inBand, MAX_ALTITUDE, STEP, TWIN_CONE,
   VERTICAL_SPEED } from './stage-combat.ts';
 import { add3d, playerSpatialPoint, scale3d } from './spatial.ts';
 import { makeEnemy, spawnEscortGnats } from './stage-enemies.ts';
@@ -59,10 +58,10 @@ function aceAimPoint(state: StageState, ace: Ace, kind: 'gun' | 'missile', warni
   return { x: target.x, z: target.z, alt: ace.alt, course };
 }
 
-export function aceHull(state: Pick<StageState, 'run' | 'heat'>): number {
+export function aceHull(state: Pick<StageState, 'run' | 'heat'> & { level?: number }): number {
   if (!state.run) return ACE.hull.legacy;
   const armor = HEAT_TIERS[state.heat].extraAceArmor ? ACE.hull.heatArmorScale : 1;
-  return Math.round(ACE.hull.survivors * armor);
+  return Math.round(ACE.hull.survivors * armor * survivorLevelScale(state.level ?? 1, true));
 }
 
 export function makeAce(state: StageState, x: number, z: number, ground?: Ground): Ace {
@@ -358,7 +357,7 @@ function advanceReengagement(state: StageState, ace: Ace): void {
   } else if (plan?.phase === 'approach') {
     const dx = ace.x - state.player.x, dz = ace.z - state.player.z;
     const range = Math.hypot(dx, dz);
-    const inTwinAim = range <= WEAPONS.twin.tuning.range
+    const inTwinAim = range <= ACE_LOCK_RANGE
       && Math.abs(angleTo(state.player.yaw, dx, dz)) <= TWIN_CONE
       && inBand(ace.alt, state.player.altitude, HIT_WINDOW);
     if ((plan.scheduledLineAt === undefined || state.tick >= plan.scheduledLineAt) && inTwinAim) {

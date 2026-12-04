@@ -1,6 +1,6 @@
 import { createGearIcon } from './gear-icons.ts';
 import type { createTranslator, Language } from './i18n.ts';
-import { equippedWeaponSlots } from './loadout-model.ts';
+import { equippedBuffSlots, equippedWeaponSlots, type SlotModel } from './loadout-model.ts';
 import { clockText, hudHullTone, shieldActive } from './numeric-hud.ts';
 import { runStats, type RunProgression } from './progression.ts';
 import { endTick, requiredXp } from './stage.ts';
@@ -30,7 +30,7 @@ function setMeter(element: HTMLElement, current: number, max: number): void {
 export class SurvivorHud {
   private readonly root: HTMLElement;
   private readonly el;
-  private weaponKey = '';
+  private gearKey = '';
   private lastSecond = -1;
 
   constructor(root: HTMLElement) {
@@ -40,6 +40,7 @@ export class SurvivorHud {
       xp: get('xp'), level: get('level'), time: get('time') as HTMLTimeElement, kills: get('kills'), credits: get('credits'),
       encounter: get('encounter'), encounterName: get('encounter-name'), encounterValue: get('encounter-value'),
       encounterHp: get('encounter-hp'), hp: get('hp'), hpValue: get('hp-value'), shield: get('shield'), weapons: get('weapons'),
+      buffs: get('buffs'),
       atk: get('atk'), def: get('def'), aspd: get('aspd'), spd: get('spd'),
     };
   }
@@ -59,7 +60,7 @@ export class SurvivorHud {
       el.time.dateTime = `PT${seconds}S`;
     }
     text(el.kills, String(state.kills));
-    text(el.credits, String(run.credits));
+    text(el.credits, String(Math.floor(run.credits)));
     const hp = Math.max(0, state.hull);
     setMeter(el.hp, hp, state.maxHull);
     text(el.hpValue, `${hp} / ${state.maxHull}`);
@@ -71,27 +72,28 @@ export class SurvivorHud {
     text(el.def, stats.def);
     text(el.aspd, `${stats.aspd}×`);
     text(el.spd, `${stats.spd}×`);
-    this.updateWeapons(run, language, t);
+    this.updateGear(run, language, t);
     this.updateEncounter(state, t);
   }
 
-  private updateWeapons(run: RunProgression, language: Language, t: Translate): void {
+  private updateGear(run: RunProgression, language: Language, t: Translate): void {
     // A draft or cache mutates the equipped levels and evolutions in place.
-    const key = `${language}/${JSON.stringify(run.weaponLevels)}/${JSON.stringify(run.evolutions)}`;
-    if (key === this.weaponKey) return;
-    this.weaponKey = key;
-    const weapons = equippedWeaponSlots(run, t).map(slot => {
+    const key = JSON.stringify([language, run.weaponLevels, run.buffLevels, run.evolutions]);
+    if (key === this.gearKey) return;
+    this.gearKey = key;
+    const renderSlot = (slot: Extract<SlotModel, { kind: 'equipped' }>) => {
       const cell = document.createElement('li');
       cell.title = `${slot.name} · ${t('survivor.level', { level: slot.level })}`;
-      cell.dataset.evolved = String(slot.evolved);
+      if (slot.evolved) cell.dataset.evolved = 'true';
       const label = document.createElement('span');
       label.textContent = String(slot.level);
       label.setAttribute('aria-hidden', 'true');
       cell.append(createGearIcon(slot.icon), label);
       cell.setAttribute('aria-label', cell.title);
       return cell;
-    });
-    this.el.weapons.replaceChildren(...weapons);
+    };
+    this.el.weapons.replaceChildren(...equippedWeaponSlots(run, t).map(renderSlot));
+    this.el.buffs.replaceChildren(...equippedBuffSlots(run, t).map(renderSlot));
   }
 
   private updateEncounter(state: StageState, t: Translate): void {

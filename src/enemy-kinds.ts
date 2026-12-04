@@ -1,6 +1,7 @@
 import { HEAT_TIERS } from './data/meta.ts';
 import { GNAT, phaseAt, SWARM_CAPS, type GnatVariant, type RunPhase } from './data/phases.ts';
 import { ROSTER } from './data/roster.ts';
+import { SURVIVOR_COLLISION_DAMAGE, SURVIVOR_LEVEL_HULL } from './data/run-balance.ts';
 import { scaleTravel } from './data/speed.ts';
 import { TICKS_PER_SECOND } from './simulation-time.ts';
 import type { Enemy } from './stage-types.ts';
@@ -29,38 +30,45 @@ export const ENEMY_KINDS = {
 export type EnemyKind = keyof typeof ENEMY_KINDS;
 
 export const SURVIVOR_ENEMY_STATS = {
-  gnat: { hp: 10, shot: 8, contact: 8 },
-  patrol: { hp: 25, shot: 12, contact: 15 },
-  skimmer: { hp: 25, shot: 12, contact: 15 },
-  interceptor: { hp: 50, shot: 14, contact: 16 },
-  spotter: { hp: 50, shot: 16, contact: 16 },
-  hound: { hp: 38, shot: 14, contact: 16 },
-  'twin-chaser': { hp: 38, shot: 14, contact: 16 },
-  flanker: { hp: 38, shot: 15, contact: 17 },
-  crosswing: { hp: 38, shot: 15, contact: 17 },
-  harrier: { hp: 50, shot: 18, contact: 18 },
-  diver: { hp: 50, shot: 16, contact: 18 },
-  manta: { hp: 50, shot: 16, contact: 18 },
-  mender: { hp: 38, shot: 12, contact: 14 },
-  electrode: { hp: 65, shot: 13, contact: 16 },
-  afterimage: { hp: 60, shot: 17, contact: 16 },
-  bomber: { hp: 125, shot: 17, contact: 18 },
-  turret: { hp: 50, shot: 15, contact: 17 },
-  aegis: { hp: 63, shot: 16, contact: 18 },
+  gnat: { hp: 26, shot: 8, contact: 8 },
+  patrol: { hp: 60, shot: 12, contact: 15 },
+  skimmer: { hp: 60, shot: 12, contact: 15 },
+  interceptor: { hp: 115, shot: 14, contact: 16 },
+  spotter: { hp: 115, shot: 16, contact: 16 },
+  hound: { hp: 85, shot: 14, contact: 16 },
+  'twin-chaser': { hp: 85, shot: 14, contact: 16 },
+  flanker: { hp: 85, shot: 15, contact: 17 },
+  crosswing: { hp: 85, shot: 15, contact: 17 },
+  harrier: { hp: 115, shot: 18, contact: 18 },
+  diver: { hp: 115, shot: 16, contact: 18 },
+  manta: { hp: 115, shot: 16, contact: 18 },
+  mender: { hp: 85, shot: 12, contact: 14 },
+  electrode: { hp: 150, shot: 13, contact: 16 },
+  afterimage: { hp: 145, shot: 17, contact: 16 },
+  bomber: { hp: 280, shot: 17, contact: 18 },
+  turret: { hp: 115, shot: 15, contact: 17 },
+  aegis: { hp: 150, shot: 16, contact: 18 },
 } as const satisfies Record<EnemyKind, { hp: number; shot: number; contact: number }>;
 
 const PHASE_DAMAGE_SCALE: Record<RunPhase['id'], number> = {
-  coast: 1, skirmish: 1.25, siege: 1.5, storm: 1.7, ace: 1.7,
+  coast: 1, skirmish: 1.15, siege: 1.3, storm: 1.4, ace: 1.5,
 };
 
 export function survivorPhaseDamage(damage: number, tick: number): number {
   return Math.round(damage * PHASE_DAMAGE_SCALE[phaseAt(tick / TICKS_PER_SECOND).id]);
 }
 
-export function survivorEnemyHull(kind: EnemyKind, seconds: number, heat: number, variant?: GnatVariant): number {
-  const baseHp = SURVIVOR_ENEMY_STATS[kind].hp;
-  if (kind === 'gnat') return variant === 'armored' ? GNAT.armored.survivorHp : baseHp;
-  return Math.round(baseHp * phaseAt(seconds).hpScale * HEAT_TIERS[heat].armorScale);
+/** Spawn-time pilot level bonus (Vampire Survivors scales HP with player level); capped so it trails the build. */
+export function survivorLevelScale(level: number, elite = false): number {
+  const { perLevel, elitePerLevel, cap, eliteCap } = SURVIVOR_LEVEL_HULL;
+  return Math.min(elite ? eliteCap : cap, 1 + Math.max(0, level - 1) * (elite ? elitePerLevel : perLevel));
+}
+
+export function survivorEnemyHull(kind: EnemyKind, seconds: number, heat: number, variant?: GnatVariant, level = 1): number {
+  const baseHp = kind === 'gnat' && variant === 'armored' ? GNAT.armored.survivorHp : SURVIVOR_ENEMY_STATS[kind].hp;
+  const phaseScale = phaseAt(seconds).hpScale;
+  const hpScale = kind === 'gnat' ? 1 + (phaseScale - 1) * 0.55 : phaseScale;
+  return Math.round(baseHp * hpScale * HEAT_TIERS[heat].armorScale * survivorLevelScale(level));
 }
 
 export const isBodyHazard = (enemy: Enemy, survivors = false): boolean =>
@@ -70,7 +78,7 @@ export function enemyContactDamage(enemy: Enemy, survivors: boolean, tick: numbe
   const sting = enemy.gnatVariant === 'sting';
   if (!survivors) return sting ? GNAT.sting.contactDamage : 2;
   const damage = sting ? GNAT.sting.survivorContactDamage : SURVIVOR_ENEMY_STATS[enemy.kind].contact;
-  return survivorPhaseDamage(damage, tick);
+  return Math.min(SURVIVOR_COLLISION_DAMAGE, survivorPhaseDamage(damage, tick));
 }
 export type RegularEnemyKind = Exclude<EnemyKind, 'gnat'>;
 export type NewEnemyKind = Exclude<RegularEnemyKind, 'patrol' | 'interceptor' | 'aegis'>;

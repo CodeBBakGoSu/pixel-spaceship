@@ -1,3 +1,4 @@
+import { SURVIVOR_ENEMY_STATS } from '../src/enemy-kinds.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GNAT, PHASES, RUN_BOSS_SECONDS, RUN_END_SECONDS, SWARM_CAPS, phaseAt } from '../src/data/phases.ts';
@@ -28,7 +29,7 @@ test('phase boundaries keep the Ace arrival at 8:00 and timeout at 10:00', () =>
 
 test('minute traffic follows the per-minute schedule and eases during the Ace fight', () => {
   const state = waveState();
-  const expectedRegular = [14, 14, 16, 16, 19, 19, 23, 23, 6, 6];
+  const expectedRegular = [14, 18, 16, 16, 19, 19, 22, 22, 6, 6];
   for (const [index, phase] of PHASES.entries()) {
     let regular = 0, swarm = 0, largestPack = 0;
     for (state.tick = ticks(phase.starts); state.tick < ticks(phase.ends); state.tick++) {
@@ -48,12 +49,12 @@ test('minute traffic follows the per-minute schedule and eases during the Ace fi
   }
 });
 
-test('the Survivors opening wave spawns the same 25 HP patrols as the coast phase', () => {
+test('the Survivors opening wave spawns the same 70 HP patrols as the coast phase', () => {
   const state = waveState();
   spawnAt(state, 0.5);
   const patrols = state.enemies.filter(enemy => enemy.kind === 'patrol');
   assert.equal(patrols.length, 2);
-  assert.ok(patrols.every(enemy => enemy.hp === 25));
+  assert.ok(patrols.every(enemy => enemy.hp === SURVIVOR_ENEMY_STATS.patrol.hp));
 });
 
 test('the Survivors opening reinforcement stays out of the Legacy wave data', () => {
@@ -70,7 +71,7 @@ test('the first Gnat formation approaches at the coast start beat', () => {
   assert.equal(gnats(state).length, 0);
   spawnAt(state, PHASES[0].gnatStart);
   assert.ok(gnats(state).length >= 4);
-  assert.ok(gnats(state).every(enemy => enemy.hp === 10 && enemy.entry));
+  assert.ok(gnats(state).every(enemy => enemy.hp === SURVIVOR_ENEMY_STATS.gnat.hp && enemy.entry));
   for (let i = 0; i < gnats(state).length; i += PHASES[0].packSize) {
     assert.equal(new Set(gnats(state).slice(i, i + PHASES[0].packSize).map(enemy => enemy.band)).size, 1);
   }
@@ -138,7 +139,7 @@ test('engaged wave Gnats pursue indefinitely without attacks', () => {
   state.tick += ticks(30);
   advanceEnemies(state, ground);
   assert.equal(gnat.leaveAt, undefined);
-  assert.equal(gnat.hp, 10);
+  assert.equal(gnat.hp, SURVIVOR_ENEMY_STATS.gnat.hp);
   assert.equal(gnat.shotDown, false);
   assert.deepEqual(state.shots, []);
   assert.deepEqual(state.pickups, []);
@@ -147,13 +148,13 @@ test('engaged wave Gnats pursue indefinitely without attacks', () => {
 test('platform-specific horde settings share the same regular traffic', () => {
   assert.deepEqual(SWARM_CAPS, { desktop: 200, mobile: 120 });
   assert.deepEqual(PHASES.map(phase => phase.starts), [0, 60, 120, 180, 240, 300, 360, 420, 480, 540]);
-  assert.deepEqual(PHASES.map(phase => phase.regularCap), [8, 8, 16, 16, 26, 26, 30, 30, 12, 12]);
-  assert.deepEqual(PHASES.map(phase => phase.regularPerMinute), [14, 14, 16, 16, 19, 19, 23, 23, 6, 6]);
-  assert.deepEqual(PHASES.map(phase => phase.gnatFloor), [22, 22, 44, 55, 90, 90, 130, 130, 18, 18]);
-  assert.deepEqual(PHASES.map(phase => phase.gnatFloorMobile), [14, 14, 37, 47, 72, 72, 92, 92, 13, 13]);
-  assert.deepEqual(PHASES.map(phase => phase.gnatsPerMinute), [70, 70, 160, 190, 320, 320, 480, 480, 60, 60]);
-  assert.deepEqual(PHASES.map(phase => phase.gnatsPerMinuteMobile), [50, 50, 160, 190, 320, 320, 480, 480, 50, 50]);
-  assert.deepEqual(PHASES.map(phase => phase.packSize), [10, 10, 18, 18, 28, 28, 36, 36, 10, 10]);
+  assert.deepEqual(PHASES.map(phase => phase.regularCap), [9, 12, 15, 16, 22, 24, 28, 28, 12, 12]);
+  assert.deepEqual(PHASES.map(phase => phase.regularPerMinute), [14, 18, 16, 16, 19, 19, 22, 22, 6, 6]);
+  assert.deepEqual(PHASES.map(phase => phase.gnatFloor), [14, 18, 28, 38, 50, 62, 80, 95, 18, 18]);
+  assert.deepEqual(PHASES.map(phase => phase.gnatFloorMobile), [10, 13, 22, 30, 40, 50, 64, 74, 13, 13]);
+  assert.deepEqual(PHASES.map(phase => phase.gnatsPerMinute), [42, 62, 100, 135, 190, 230, 300, 350, 60, 60]);
+  assert.deepEqual(PHASES.map(phase => phase.gnatsPerMinuteMobile), [30, 46, 90, 120, 170, 200, 260, 300, 50, 50]);
+  assert.deepEqual(PHASES.map(phase => phase.packSize), [6, 8, 14, 16, 20, 24, 28, 32, 10, 10]);
 });
 
 test('distant wave Gnats recycle ahead of travel, terrain-safe in the same band without RNG', () => {
@@ -173,7 +174,7 @@ test('distant wave Gnats recycle ahead of travel, terrain-safe in the same band 
   assert.ok(Math.hypot(enemy.x, enemy.z) < SPAWN_WORLD.recycleDistance);
   assert.equal(enemy.band, 1);
   assert.ok(terrain(enemy.x, enemy.z) + GNAT.clearance <= enemy.alt);
-  assert.equal(enemy.hp, 10);
+  assert.equal(enemy.hp, SURVIVOR_ENEMY_STATS.gnat.hp);
   assert.equal(enemy.leaveAt, undefined);
 });
 
@@ -212,7 +213,7 @@ test('aft recycling retries unsafe sites after one second without killing the Gn
   const enemy = makeEnemy(state, 0, -GNAT.range * 1.5, 1, 'gnat');
   state.enemies.push(enemy);
   for (let i = 0; i < 60; i++) advanceEnemies(state, (x, z) => z < 0 ? 35 : 1000);
-  assert.equal(enemy.hp, 10);
+  assert.equal(enemy.hp, SURVIVOR_ENEMY_STATS.gnat.hp);
   assert.ok(enemy.z < 0);
   for (let i = 0; i < 59; i++) advanceEnemies(state, ground);
   assert.ok(enemy.z < 0);
@@ -227,7 +228,7 @@ test('failed recycling retains a living Gnat and retries rather than placing it 
   state.enemies.push(enemy);
   const start = { x: enemy.x, z: enemy.z };
   advanceEnemies(state, x => x < -1000 ? 35 : 1000);
-  assert.equal(enemy.hp, 10);
+  assert.equal(enemy.hp, SURVIVOR_ENEMY_STATS.gnat.hp);
   assert.deepEqual({ x: enemy.x, z: enemy.z }, start);
   state.tick += ticks(1);
   for (let i = 0; i < 60; i++) advanceEnemies(state, ground);
@@ -306,7 +307,7 @@ test('wave Gnats leave fly-in aimed at the current pilot and steer when the pilo
 });
 
 test('platform floor top-ups are pack-limited, count only live Gnats, and wait for the next second', () => {
-  for (const { cap, floor } of [{ cap: SWARM_CAPS.desktop, floor: 22 }, { cap: SWARM_CAPS.mobile, floor: 14 }]) {
+  for (const { cap, floor } of [{ cap: SWARM_CAPS.desktop, floor: PHASES[0].gnatFloor }, { cap: SWARM_CAPS.mobile, floor: PHASES[0].gnatFloorMobile }]) {
     const state = waveState(27, cap);
     state.enemies.push(makeEnemy(state, 0, 200, 1, 'patrol'));
     const dead = makeEnemy(state, 0, 200, 1, 'gnat');

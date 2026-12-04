@@ -92,9 +92,9 @@ test('skilled pilots save rerolls for low hull hands without a repair or hull up
   assert.equal(stage.run.rerolls, 0);
   assert.ok(pilot(stage).pick);
 
-  const hullHand = draft(3);
+  const hullHand = draft(6);
   hullHand.hull = 41;
-  assert.deepEqual(createBot('skilled', 3)(hullHand), { pick: 'hull-plating' });
+  assert.deepEqual(createBot('skilled', 6)(hullHand), { pick: 'hull-plating' });
 });
 
 test('failed altitude decisions preserve absent and neutral climb commands', () => {
@@ -153,16 +153,16 @@ test('three seeds per profile make the same replay hashes and profile reports on
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\bmedianHitsTaken\b/);
   assert.match(serializeSummaryCsv(first).split('\n')[0], /\baceFightSeconds\b/);
   assert.deepEqual(BOT_PROFILE_IDS.map(profile => first.runs.filter(run => run.profile === profile).map(run => run.outcome)), [
-    ['clear', 'clear', 'lost'],
-    ['clear', 'lost', 'clear'],
-    ['clear', 'lost', 'lost'],
+    ['lost', 'clear', 'lost'],
+    ['lost', 'lost', 'lost'],
+    ['lost', 'lost', 'lost'],
   ]);
   for (const run of first.runs) {
     assert.match(run.stateHash, /^[a-f0-9]{64}$/);
     assert.ok(['clear', 'lost', 'timeout'].includes(run.outcome));
     assert.ok(run.ticks > 0 && run.survivalSeconds >= run.seconds);
     assert.equal(run.clear, run.outcome !== 'lost');
-    assert.equal(run.startingHull, 100);
+    assert.equal(run.startingHull, 150);
     assert.ok(run.maxHull >= run.startingHull && run.maxHull >= run.hull);
     assert.equal(run.evolvedByFiveMinutes, run.firstEvolutionSeconds !== null && run.firstEvolutionSeconds <= 300);
     if (run.aceFightSeconds !== null) assert.ok(run.aceFightSeconds <= run.aceSpawnToEndSeconds);
@@ -219,7 +219,7 @@ test('mid hangar applies its starting upgrades and produces a repeatable sortie'
   const first = runBatch(args);
   assert.equal(first.hangar, 'mid');
   assert.deepEqual(first.hangarUpgrades, { hull: 3, growth: 2, reroll: 1 });
-  assert.equal(first.runs[0].startingHull, 130);
+  assert.equal(first.runs[0].startingHull, 180);
   assert.deepEqual(runBatch(args), first);
 });
 

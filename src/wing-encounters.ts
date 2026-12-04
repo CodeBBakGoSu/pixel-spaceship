@@ -36,7 +36,7 @@ export function launchWing(state: StageState, role: WingRole, ground: Ground): E
     actor.packId = groupId;
     actor.leaveAt = state.tick + (role === 'screen' ? 21 : 16) * 60;
     // Warn after the entry flight. A battery behind a screen gives the pilot time to choose a side.
-    actor.shotAt = state.tick + WAVE_FLY_IN_TICKS + (role === 'screen' ? 144 : 95);
+    actor.shotAt = state.tick + WAVE_FLY_IN_TICKS + (role === 'screen' ? 96 : 60);
     actor.maneuverAt = state.tick + WAVE_FLY_IN_TICKS + 10;
     if (kind === 'afterimage' || kind === 'electrode') {
       actor.wingAttack = { phase: 'approach', started: state.tick, until: actor.maneuverAt,

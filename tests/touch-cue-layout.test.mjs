@@ -91,7 +91,7 @@ test('projected bounds need a cue when outside the viewport or behind UI/ship/pr
 test('full touch backdrop occlusion includes safe-inset edges and reserves the visible audio control', () => {
   const layout = phoneLayout(390, 844, { top: 0, right: 12, bottom: 30, left: 12 }, 'chase', true);
   const backdrop = touchControlOcclusionRect(layout, { width: 390, height: 844 });
-  assert.equal(backdrop.y, layout.survivor.combat.y);
+  assert.equal(backdrop.y, layout.controls.y);
   const target = { x: 2, y: layout.controls.y + 10 };
   assert.equal(pointBehindTouchControls(target, layout.controls), false);
   assert.equal(pointBehindTouchControls(target, backdrop), true);

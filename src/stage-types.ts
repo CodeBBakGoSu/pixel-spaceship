@@ -362,6 +362,7 @@ export type StageState = {
   killBandTicks: [number, number, number];
   killAltitudeTicks?: { tick: number; alt: number }[];
   ejectorUsed: boolean;
+  lastStandReadyAt?: number;
   summary: RunSummary | null;
   phaseNotice: { phase: RunPhase['id']; kind: 'start' | 'lull'; until: number; repaired: number } | null;
   phaseRepairMask?: number;

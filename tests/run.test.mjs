@@ -17,8 +17,8 @@ test('the phase sortie starts with one weapon, 3+3 slots and a fixed mobile cap'
   assert.equal(state.swarmCap, SWARM_CAPS.mobile);
   assert.deepEqual(state.run.weaponLevels, { twin: 1 });
   assert.deepEqual([state.run.weaponSlots, state.run.buffSlots], [3, 3]);
-  assert.equal(requiredXp(1, true), 16);
-  assert.equal(requiredXp(27, true), 196);
+  assert.equal(requiredXp(1, true), 9);
+  assert.equal(requiredXp(27, true), 377);
   state.phase = 'lost';
   stepStage(state, { start: true }, ground);
   assert.equal(state.swarmCap, SWARM_CAPS.mobile);
@@ -28,7 +28,7 @@ test('the phase sortie starts with one weapon, 3+3 slots and a fixed mobile cap'
 
 test('drafts consume recorded input, leave spawns untouched and preserve excess XP', () => {
   const state = start('seed=18');
-  state.xp = 32;
+  state.xp = 15;
   stepStage(state, {}, ground);
   assert.equal(state.phase, 'draft');
   assert.equal(state.draft.length, 3);
@@ -39,7 +39,7 @@ test('drafts consume recorded input, leave spawns untouched and preserve excess 
   stepStage(state, { pick: state.draft[0], turn: 1 }, ground);
   assert.equal(state.tick, tick);
   assert.equal(state.level, 2);
-  assert.equal(state.xp, 16);
+  assert.equal(state.xp, 6);
   assert.equal(JSON.stringify(state.streams), prior);
   assert.equal(state.phase, 'playing');
   assert.equal(state.picks.length, 1);
@@ -83,11 +83,13 @@ test('survivor state hashes repeat with the same seed and input stream', () => {
 const SURVIVOR_REPLAY_OUTCOMES = {
   1: 'lost',
   3: 'lost',
+  6: 'lost',
+  9: 'lost',
   11: 'lost',
   27: 'lost',
   42: 'lost',
   128: 'lost',
-  2026: 'clear',
+  2026: 'lost',
 };
 
 for (const [seed, outcome] of Object.entries(SURVIVOR_REPLAY_OUTCOMES)) {

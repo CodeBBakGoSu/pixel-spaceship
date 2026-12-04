@@ -60,8 +60,8 @@ test('the miniboss consumer starts only from the shared producer cue', () => {
     maxDurationTicks: 75 * TICKS_PER_SECOND, threatSource: 'midboss:escort-commander',
   });
   const leader = state.enemies.find(enemy => enemy.id === state.sortieBoss.actorId);
-  assert.deepEqual([leader.hp, leader.maxHp, leader.survivorShotDamage], [1100, 1100, 40]);
-  assert.deepEqual(activeSurvivorEncounter(state), { id: 'escort-commander', kind: 'miniboss', hp: 1100, maxHp: 1100 });
+  assert.deepEqual([leader.hp, leader.maxHp, leader.survivorShotDamage], [1050, 1050, 24]);
+  assert.deepEqual(activeSurvivorEncounter(state), { id: 'escort-commander', kind: 'miniboss', hp: 1050, maxHp: 1050 });
 });
 
 test('miniboss spawn stays player-local when an external pilot is outside the arena', () => {
@@ -135,8 +135,8 @@ test('the armored transport crosses into a real four-second, in-range firing lin
   const actor = state.enemies.find(enemy => enemy.id === boss.actorId);
   assert.equal(boss.cue.id, SORTIE_MINIBOSS_CUES[0].id);
   assert.equal(state.enemies.filter(enemy => enemy.carrier === 'first-evolution').length, 1);
-  assert.deepEqual([actor.hp, actor.maxHp, actor.survivorShotDamage], [450, 450, 31]);
-  assert.deepEqual(activeSurvivorEncounter(state), { id: 'armored-transport', kind: 'miniboss', hp: 450, maxHp: 450 });
+  assert.deepEqual([actor.hp, actor.maxHp, actor.survivorShotDamage], [400, 400, 22]);
+  assert.deepEqual(activeSurvivorEncounter(state), { id: 'armored-transport', kind: 'miniboss', hp: 400, maxHp: 400 });
 
   const initialX = actor.x;
   run(state, TICKS_PER_SECOND);
@@ -250,7 +250,7 @@ test('seed-1 autoplay transport rejoin sustains a real twin firing arc without a
 });
 
 test('both miniboss volleys use the leader and surviving, weaker escorts', () => {
-  for (const [index, leaderDamage, escortHp, escortDamage] of [[0, 31, 60, 20], [1, 40, 140, 25]]) {
+  for (const [index, leaderDamage, escortHp, escortDamage] of [[0, 22, 80, 18], [1, 24, 160, 20]]) {
     const hooks = { ...SORTIE_BOSS_HOOKS, trySpendThreat: () => true };
     const state = startEncounter(index, hooks);
     const boss = state.sortieBoss;

@@ -34,6 +34,7 @@ const MAX_CUES = 80;
 const MAX_SEEN_KEYS = 256;
 const MAX_PROJECTILE_TRAILS = 56;
 const MAX_WAKE_SEGMENTS = 24;
+const BOSS_BURST_RELEASE = 0.32;
 
 type Accent = {
   effect: SortieVfxId;
@@ -215,10 +216,16 @@ export class SortieVfx {
     if (cue) cue.formationId = event.formationId;
   }
 
-  bossDefeated(event: { id: number; tick: number; position: Position; eventId?: number | string }): void {
+  bossDefeated(event: { id: number; tick: number; position: Position; eventId?: number | string }, afterHold = false): void {
     const key = 'boss:' + (event.eventId ?? event.id + ':' + event.tick);
     if (!this.claim(key, event.tick)) return;
-    this.addCue('D04', event.tick, event.position, undefined, undefined, 3);
+    const cue = this.addCue('D04', event.tick, event.position, undefined, undefined, 3);
+    if (cue && afterHold) {
+      // The scene has already held ahead of the burst. Start at the release keyframe.
+      const lead = Math.ceil(cue.duration * BOSS_BURST_RELEASE);
+      cue.born -= lead;
+      cue.until -= lead;
+    }
   }
 
   pickupEvent(event: PickupVisualEvent): void {
@@ -638,12 +645,12 @@ function drawCue(ctx: CanvasRenderingContext2D, cue: Accent, origin: ScreenPoint
       sparks(ctx, origin.x, origin.y, '#ce7d67', progress, cue.seed, 5, 16, unit, detail);
       break;
     case 'D04':
-      if (progress < 0.32) {
-        const contraction = progress / 0.32;
+      if (progress < BOSS_BURST_RELEASE) {
+        const contraction = progress / BOSS_BURST_RELEASE;
         circle(ctx, origin.x, origin.y, (34 * (1 - contraction) + 4) * unit, '#ba91b4', 2.4 * unit, 0.82);
         box(ctx, origin.x - 4 * unit, origin.y - 4 * unit, 8 * unit, 8 * unit, '#e6c8ff', 1 - contraction);
       } else {
-        const release = (progress - 0.32) / 0.68;
+        const release = (progress - BOSS_BURST_RELEASE) / 0.68;
         circle(ctx, origin.x, origin.y, (8 + 66 * release) * unit, '#ba91b4', 3 * unit, 1 - release);
         circle(ctx, origin.x, origin.y, (5 + 53 * release) * unit, '#e6c8ff', 1.4 * unit, 0.8 * (1 - release));
         sparks(ctx, origin.x, origin.y, '#ba91b4', release, cue.seed, 16, 34, unit, detail);

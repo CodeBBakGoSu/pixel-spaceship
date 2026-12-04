@@ -514,10 +514,12 @@ const en = {
   'guide.keysLoop': "Space or W/↑ + Space climbs and reverses (Immelmann). Hold S/↓ for Split-S or A/D (←/→) for J-turn.",
   'guide.keysBoost': "Shift (hold)",
   'guide.keysView': "V cycles TOP, CHASE and COCKPIT.",
+  'guide.survivorKeysView': "V switches between TOP and CHASE.",
   'guide.touchMove': "Drag sideways to turn and vertically to climb or dive.",
   'guide.touchLoop': "Tap LOOP with the stick neutral or up for Immelmann, down for Split-S, or sideways for J-turn.",
   'guide.touchBoost': "Hold to boost.",
   'guide.touchView': "Cycles TOP, CHASE and COCKPIT.",
+  'guide.survivorTouchView': "Switches between TOP and CHASE.",
   'guide.touchPause': "Top-right pause button.",
   'guide.bombHint': "Equip Bomb Bay to automatically bomb targets below you. Blasts clear nearby hostile shots at any height.",
   'guide.flareHint': "Equip Phoenix Flares to automatically burn pursuers behind and below you.",
@@ -593,6 +595,7 @@ const en = {
   'nav.site.xp': "XP WELL",
   'objective.worldSite': "{name} · {bearing}° · {distance} m · ALT {altitude}",
   'guide.skim': "Dive below LOW to enter terrain-following SKIM. Climb to exit. The cockpit shows the altitude difference to your target.",
+  'guide.survivorSkim': "Dive below LOW to follow the terrain in SKIM. Climb to exit.",
   'guide.worldRadar': "The TOP map follows your position. Radar edge ticks show distant or aft contacts. Cyan diamonds are beacons, pink squares are supply drops and green crosses are XP wells.",
 };
 
@@ -1115,10 +1118,12 @@ const ko = {
   'guide.keysLoop': "Space 또는 W/↑ + Space는 임멜만. S/↓를 누르면 스플릿 S, A/D 또는 ←/→는 J턴입니다.",
   'guide.keysBoost': "Shift 길게 누르기",
   'guide.keysView': "V로 탑뷰, 추격, 조종석 전환.",
+  'guide.survivorKeysView': "V를 눌러 탑뷰와 추격 시점을 전환합니다.",
   'guide.touchMove': "가로로 밀어 선회, 세로로 밀어 상승과 하강.",
   'guide.touchLoop': "스틱 중앙 또는 위에서 반전 탭은 임멜만. 아래는 스플릿 S, 좌우는 J턴.",
   'guide.touchBoost': "길게 눌러 가속.",
   'guide.touchView': "탑뷰, 추격, 조종석 전환.",
+  'guide.survivorTouchView': "탑뷰와 추격 시점을 전환합니다.",
   'guide.touchPause': "오른쪽 위 일시 정지 버튼.",
   'guide.bombHint': "폭탄창을 장착하면 아래쪽 적에게 자동으로 폭탄을 투하합니다. 폭발은 고도와 무관하게 주변 적탄을 지웁니다.",
   'guide.flareHint': "피닉스 플레어를 장착하면 뒤쪽으로 플레어를 자동 발사해 같은 고도나 아래쪽의 추격기를 불태웁니다.",
@@ -1194,6 +1199,7 @@ const ko = {
   'nav.site.xp': "XP 지점",
   'objective.worldSite': "{name} · {bearing}° · {distance} m · 고도 {altitude}",
   'guide.skim': "저고도보다 더 내려가면 지형을 따라 초저공 비행합니다. 상승하면 빠져나옵니다. 조종석에는 표적과의 고도 차가 표시됩니다.",
+  'guide.survivorSkim': "저고도보다 더 내려가면 지형을 따라 초저공 비행합니다. 상승하면 빠져나옵니다.",
   'guide.worldRadar': "탑뷰 지도는 내 위치를 중심으로 움직입니다. 레이더 테두리 표시는 먼 곳이나 뒤쪽을 가리킵니다. 하늘색 마름모는 비콘, 분홍색 사각형은 보급품, 초록색 십자는 XP 지점입니다.",
 } satisfies Record<MessageKey, string>;
 

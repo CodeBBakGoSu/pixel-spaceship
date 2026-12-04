@@ -83,14 +83,14 @@ test('Aegis Halo deals same-height contact damage, replaces pod fire and blocks 
   assert.equal(state.hull, state.maxHull);
 });
 
-test('Plasma Ribbon preserves an eight-second wall and pulses in its own band', () => {
+test('Plasma Ribbon preserves a six-second wall and pulses in its own band', () => {
   const state = start();
   evolve(state, 'ion', 'plasma-ribbon');
   const near = contact(state, 0, scaleTravel(-9)), above = contact(state, 0, scaleTravel(-9), 2);
   const initialHp = near.hp;
   state.tick = 1;
   advanceSupportWeapons(state, sea);
-  assert.equal(state.ionWake[0].until - state.tick, 480);
+  assert.equal(state.ionWake[0].until - state.tick, CLOSE_EVOLUTIONS.plasma.lifeTicks);
   const damage = initialHp - near.hp;
   assert.ok(damage > 0);
   assert.equal(above.hp, initialHp);
@@ -131,7 +131,7 @@ test('Collector Swarm uses its initial drone contact travel time without resetti
   }
   evolve(collector, 'drones', 'collector-swarm');
   const x = ordinary.player.x, z = ordinary.player.z;
-  const normalPickup = { id: 43, x, z: z + scaleTravel(42.5), alt: 125, xp: 1, born: 0 };
+  const normalPickup = { id: 43, x, z: z + scaleTravel(24.5), alt: 125, xp: 1, born: 0 };
   const collectorPickup = { ...normalPickup, id: 44 };
   ordinary.pickups.push(normalPickup);
   collector.pickups.push(collectorPickup);
@@ -215,5 +215,5 @@ test('three ordnance weapons increase the automatic bomb blast radius', () => {
   contact(state, 0, 0);
   advanceRearBombs(state, sea);
   const blast = state.effects.find(effect => effect.kind === 'bomb-blast');
-  assert.ok(Math.abs(blast.radius - scaleTravel(34) * 1.2) < 1e-8);
+  assert.ok(Math.abs(blast.radius - scaleTravel(23) * 1.2) < 1e-8);
 });

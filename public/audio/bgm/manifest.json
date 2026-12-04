@@ -1,0 +1,56 @@
+{
+ "bgm_defeat": {
+  "source_take": "nRqWcE4qIzO86HI3PmC1",
+  "source_model": "eleven_music_v2_5",
+  "loop": false,
+  "samples": 176400,
+  "sampleRate": 44100,
+  "durationSec": 4.0,
+  "bytes": 65244
+ },
+ "bgm_title": {
+  "source_take": "EqH3Off3sgnQa7eEoDbd",
+  "source_model": "eleven_music_v2_5",
+  "loop": true,
+  "samples": 1984500,
+  "sampleRate": 44100,
+  "durationSec": 45.0,
+  "bytes": 721022
+ },
+ "bgm_combat_early": {
+  "source_take": "6wRyTbegIFxXsmr9Udc2",
+  "source_model": "eleven_music_v2_5",
+  "loop": true,
+  "samples": 2646000,
+  "sampleRate": 44100,
+  "durationSec": 60.0,
+  "bytes": 960931
+ },
+ "bgm_combat_late": {
+  "source_take": "vcjykHIz6KLa8LFV5mSE",
+  "source_model": "eleven_music_v2_5",
+  "loop": true,
+  "samples": 2646000,
+  "sampleRate": 44100,
+  "durationSec": 60.0,
+  "bytes": 960931
+ },
+ "bgm_ace": {
+  "source_take": "E9XIQ8AuGlqmwrU6aBzN",
+  "source_model": "eleven_music_v2_5",
+  "loop": true,
+  "samples": 2646000,
+  "sampleRate": 44100,
+  "durationSec": 60.0,
+  "bytes": 960931
+ },
+ "bgm_victory": {
+  "source_take": "dlbQaluX7c9oC0CUeQ15",
+  "source_model": "eleven_music_v2_5",
+  "loop": false,
+  "samples": 220500,
+  "sampleRate": 44100,
+  "durationSec": 5.0,
+  "bytes": 81127
+ }
+}

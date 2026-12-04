@@ -73,16 +73,44 @@ test('the chase ship retains its apparent width through boost on desktop and por
   const span = 18.4, length = 21.8;
   for (const aspect of [16 / 9, 4 / 3, 390 / 844]) {
     const base = chaseDistance(aspect, span, length);
-    if (aspect > 1) close(base, 2.6 * length);
+    if (aspect > 1) close(base, FLIGHT_CAMERA.chase.distanceInLengths * length);
     for (const boost of [0, 0.5, 1]) {
-      const depth = base * (1 - 0.16 * boost);
+      const depth = base * (1 - FLIGHT_CAMERA.chase.boostCloser * boost);
       const fov = chaseFov(aspect, span, depth);
       const camera = new PerspectiveCamera(fov, aspect);
       const left = new Vector3(-span / 2, 0, -depth).project(camera);
       const right = new Vector3(span / 2, 0, -depth).project(camera);
-      close((right.x - left.x) / 2, 0.19);
-      assert.ok(fov <= 85 + 1e-9);
+      close((right.x - left.x) / 2, FLIGHT_CAMERA.chase.screenWidth);
+      assert.ok(fov <= FLIGHT_CAMERA.chase.maxVerticalFov + 1e-9);
     }
+  }
+});
+
+test('the chase composition looks down into the close combat volume on desktop and portrait', () => {
+  const span = 18.4, length = 21.8, shipAltitude = 110;
+  for (const [width, height] of [[1600, 900], [390, 844]]) {
+    const aspect = width / height;
+    const distance = chaseDistance(aspect, span, length);
+    const chase = FLIGHT_CAMERA.chase;
+    const setback = distance * Math.cos(chase.elevation);
+    const rise = distance * Math.sin(chase.elevation);
+    const camera = new PerspectiveCamera(chaseFov(aspect, span, distance), aspect, 0.8, FLIGHT_CAMERA.far);
+    camera.setViewOffset(width, height, 0, Math.round(height * (0.5 - chase.screenY)), width, height);
+    camera.position.set(0, shipAltitude + rise, setback);
+    camera.lookAt(0, shipAltitude, 0);
+    camera.updateMatrixWorld();
+
+    const lookDown = Math.atan2(rise, setback) / degree;
+    assert.ok(lookDown >= 35 && lookDown <= 42, `look-down ${lookDown}`);
+    const inside = point => {
+      const projected = point.clone().project(camera);
+      return Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && projected.z >= -1 && projected.z <= 1;
+    };
+    assert.ok(inside(new Vector3(0, shipAltitude, -200)), '200 ahead at ship altitude');
+    assert.ok(inside(new Vector3(-120, shipAltitude, -160)), 'left lateral combat edge');
+    assert.ok(inside(new Vector3(120, shipAltitude, -160)), 'right lateral combat edge');
+    assert.ok(inside(new Vector3(0, shipAltitude + 30, 0)), 'ship 30 above the followed altitude');
+    assert.ok(inside(new Vector3(0, shipAltitude - 30, 0)), 'ship 30 below the followed altitude');
   }
 });
 

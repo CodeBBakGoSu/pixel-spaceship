@@ -2,7 +2,7 @@ import { ENEMY_KINDS, survivorEnemyHull, type EnemyKind } from './enemy-kinds.ts
 import { SKIM, skimAltitude } from './bands.ts';
 import { ELITE_SQUADS } from './data/encounters.ts';
 import { HEAT_TIERS } from './data/meta.ts';
-import { REGULAR_FIRE_INTERVAL_SCALE } from './data/run-balance.ts';
+import { REGULAR_FIRE_INTERVAL_SCALE, SURVIVOR_FIRST_SHOT_SCALE, SURVIVOR_PHASE_TEMPO } from './data/run-balance.ts';
 import { GNAT, gnatVariantAt, phaseAt, type GnatVariant } from './data/phases.ts';
 import { SPAWN_WORLD } from './data/world.ts';
 import { ROSTER } from './data/roster.ts';
@@ -41,7 +41,8 @@ export function formationIdForDefeat(enemy: Enemy): number | undefined {
 function shotInterval(state: StageState, ticks: number, enemy?: Enemy): number {
   if (!state.run) return ticks;
   const squadScale = enemy?.eliteSquad ? ELITE_SQUADS[enemy.eliteSquad].fireIntervalScale : 1;
-  return Math.round(ticks * REGULAR_FIRE_INTERVAL_SCALE * HEAT_TIERS[state.heat].shotIntervalScale * squadScale);
+  const tempo = SURVIVOR_PHASE_TEMPO[phaseAt(state.tick / TICKS_PER_SECOND).id].fireInterval;
+  return Math.round(ticks * REGULAR_FIRE_INTERVAL_SCALE * HEAT_TIERS[state.heat].shotIntervalScale * squadScale * tempo);
 }
 
 function completeIntroAttack(state: StageState, enemies: Enemy[]): void {
@@ -116,12 +117,12 @@ function attackReady(state: StageState, enemy: Enemy, kind: AttackTell, ticks: n
 export function makeEnemy(state: StageState, x: number, z: number, band: Band, kind: EnemyKind = 'patrol', offset = 0): Enemy {
   const spec = ENEMY_KINDS[kind];
   if (kind === 'skimmer') band = ROSTER.bands.low;
-  const hp = state.run ? survivorEnemyHull(kind, state.tick / TICKS_PER_SECOND, state.heat) : spec.hp;
+  const hp = state.run ? survivorEnemyHull(kind, state.tick / TICKS_PER_SECOND, state.heat, undefined, state.level) : spec.hp;
   return {
     id: ++state.nextId, kind, x, z, alt: BANDS[band] + offset, hp,
     ...(kind === 'aegis' && state.run ? { maxHp: hp } : {}),
     yaw: Math.atan2(state.player.x - x, state.player.z - z), vx: 0, vz: 0, bank: 0,
-    band, offset, shotAt: state.tick + shotInterval(state, spec.firstShot),
+    band, offset, shotAt: state.tick + shotInterval(state, state.run ? Math.round(spec.firstShot * SURVIVOR_FIRST_SHOT_SCALE) : spec.firstShot),
     maneuverAt: state.tick + (kind === 'harrier' ? 0 : 102), maneuver: null, hitUntil: 0, shotDown: false,
   };
 }
@@ -129,7 +130,8 @@ export function makeEnemy(state: StageState, x: number, z: number, band: Band, k
 export function makeGnat(state: StageState, x: number, z: number, band: Band, variant?: GnatVariant): Enemy {
   const enemy = makeEnemy(state, x, z, band, 'gnat');
   if (variant) enemy.gnatVariant = variant;
-  if (variant === 'armored') enemy.hp = state.run ? GNAT.armored.survivorHp : GNAT.armored.hp;
+  if (variant === 'armored') enemy.hp = state.run
+    ? survivorEnemyHull('gnat', state.tick / TICKS_PER_SECOND, state.heat, 'armored', state.level) : GNAT.armored.hp;
   return enemy;
 }
 
@@ -791,7 +793,7 @@ function moveSkimmer(state: StageState, enemy: Enemy, ground: Ground, angle: num
   const { speed, boltSpeed } = ENEMY_KINDS.skimmer;
   const { range: maxRange, closeRange, closeMargin, warningTicks, spread, cooldownTicks } = ROSTER.skimmer;
   const direction = enemy.id % 2 ? 1 : -1;
-  enemy.closeRange = rangeMode(enemy.closeRange, range, closeRange, closeMargin);
+  enemy.closeRange = rangeMode(enemy.closeRange, range, state.run ? closeRange : ROSTER.legacy.skimmerClose, closeMargin);
   steer(state, enemy, ground, angle + direction * (enemy.closeRange ? 1.25 : 0.34), speed);
   if (range <= maxRange && attackReady(state, enemy, 'strafe', warningTicks, events, 2)) {
     for (const offset of spread) fireHostile(state, enemy, boltSpeed, offset, events);
@@ -867,7 +869,7 @@ function moveDiver(state: StageState, enemy: Enemy, ground: Ground, angle: numbe
   const { speed, boltSpeed } = ENEMY_KINDS.diver;
   const { warningTicks, range: maxRange, closeRange, closeMargin, plungeSpeed, climbSpeed, spread } = ROSTER.diver;
   const { low, high } = ROSTER.bands;
-  enemy.closeRange = rangeMode(enemy.closeRange, range, closeRange, closeMargin);
+  enemy.closeRange = rangeMode(enemy.closeRange, range, state.run ? closeRange : ROSTER.legacy.diverClose, closeMargin);
   steer(state, enemy, ground, angle + (enemy.closeRange ? 1.45 : 0.24) * (enemy.id % 2 ? 1 : -1), speed);
   if (!enemy.maneuver && state.tick >= enemy.maneuverAt && (enemy.band === low || range <= maxRange)) {
     const climbing = enemy.band === low;
@@ -900,7 +902,7 @@ function moveDiver(state: StageState, enemy: Enemy, ground: Ground, angle: numbe
 function moveBomber(state: StageState, enemy: Enemy, ground: Ground, angle: number, range: number,
   events?: CombatEvents, observeSwarm?: SwarmObserver): void {
   const { closeRange, closeMargin } = ROSTER.bomber;
-  enemy.closeRange = rangeMode(enemy.closeRange, range, closeRange, closeMargin);
+  enemy.closeRange = rangeMode(enemy.closeRange, range, state.run ? closeRange : ROSTER.legacy.bomberClose, closeMargin);
   steer(state, enemy, ground, angle + (enemy.closeRange ? 1.7 : 0.65) * (enemy.id % 2 ? 1 : -1), ENEMY_KINDS.bomber.speed);
   if (enemy.carrier) {
     const { warningTicks, range: maxRange, waveSize, cooldownTicks } = ROSTER.carrier;
@@ -966,7 +968,7 @@ function moveAegis(state: StageState, enemy: Enemy, ground: Ground, angle: numbe
     delete enemy.screen;
   }
   const { speed, boltSpeed, range: maxRange, orbitRange, orbitMargin, orbitAngle, warningTicks, cooldownTicks } = ROSTER.aegis;
-  enemy.closeRange = rangeMode(enemy.closeRange, range, orbitRange, orbitMargin);
+  enemy.closeRange = rangeMode(enemy.closeRange, range, state.run ? orbitRange : ROSTER.legacy.aegisOrbit, orbitMargin);
   const side = enemy.id % 2 ? 1 : -1;
   steer(state, enemy, ground, angle + (enemy.closeRange ? side * orbitAngle : 0), speed);
   if (enemy.eliteVolley) {
@@ -1047,6 +1049,12 @@ function advancePosition(enemy: Enemy, ground: Ground): void {
   if (enemy.skim) enemy.alt = skimAltitude(floor);
 }
 
+export function survivorsGnatAltitudeStep(altitude: number, playerAltitude: number, floor: number): number {
+  const target = Math.max(playerAltitude, floor + GNAT.clearance + 4);
+  const climb = Math.min(GNAT.climbSpeed * STEP, Math.abs(target - altitude));
+  return altitude + Math.sign(target - altitude) * climb;
+}
+
 function advanceGnat(state: StageState, enemy: Enemy, ground: Ground): void {
   const pursuing = enemy.gnatVariant === 'sting' && inBand(enemy.alt, state.player.altitude);
   if (pursuing) {
@@ -1061,6 +1069,9 @@ function advanceGnat(state: StageState, enemy: Enemy, ground: Ground): void {
     enemy.yaw = Math.atan2(enemy.vx, enemy.vz);
   }
   const x = enemy.x + enemy.vx * STEP, z = enemy.z + enemy.vz * STEP;
+  if (state.run && !pursuing && !enemy.eventFlight) {
+    enemy.alt = survivorsGnatAltitudeStep(enemy.alt, state.player.altitude, ground(x, z));
+  }
   if ((enemy.leaveAt !== undefined && state.tick >= enemy.leaveAt)
     || ground(x, z) + GNAT.clearance > enemy.alt) {
     enemy.hp = 0; // The formation left the fight. This is not a kill.
@@ -1072,7 +1083,7 @@ function advanceGnat(state: StageState, enemy: Enemy, ground: Ground): void {
   const dx = state.player.x - x, dz = state.player.z - z;
   const distance = Math.hypot(dx, dz);
   if (distance > GNAT.spacing && (enemy.vx || enemy.vz)) {
-    const blend = ROSTER.gnat.driftResponse * STEP;
+    const blend = (state.run ? ROSTER.gnat.driftResponse : ROSTER.legacy.gnatDrift) * STEP;
     const speed = GNAT.speed / distance;
     enemy.vx += (dx * speed - enemy.vx) * blend;
     enemy.vz += (dz * speed - enemy.vz) * blend;

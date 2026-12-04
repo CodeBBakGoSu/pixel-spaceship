@@ -26,9 +26,9 @@ test('the four encounter chests are scheduled and heal only when their definitio
     stepStage(state, {}, ground);
     assert.equal(state.phase, 'chest');
     assert.equal(state.chests.offer, chest.id);
-    assert.equal(state.hull, chest.heal ? 100 : 91);
+    assert.equal(state.hull, chest.heal ? 106 : 91);
     stepStage(state, {}, ground);
-    assert.equal(state.hull, chest.heal ? 100 : 91);
+    assert.equal(state.hull, chest.heal ? 106 : 91);
   }
 });
 

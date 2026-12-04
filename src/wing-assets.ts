@@ -1,9 +1,9 @@
 import { BufferGeometry, Color, Float32BufferAttribute } from 'three';
 import grids from './data/wing-grid.json' with { type: 'json' };
+import { ENEMY_TIER_SWATCHES, enemyTier } from './data/enemy-palette.ts';
 import { buildFaces, type VoxelModel } from './voxel.ts';
 
 type Kind = keyof typeof grids;
-type Grid = (typeof grids)[Kind];
 const decoded = new Map<Kind, VoxelModel>();
 
 function unpack(kind: Kind): VoxelModel {
@@ -41,13 +41,29 @@ function coarseGrid(source: VoxelModel, materials: number): VoxelModel {
   return { width, length, height, data, pivot: source.pivot.map(p => (p - 0.5) / 2) as VoxelModel['pivot'] };
 }
 
+const recolored = new Map<Kind, string[]>();
+
+/** Repaint a source livery into the hostile faction palette: the largest painted area becomes the hull. */
+export function factionPalette(kind: Kind): string[] {
+  const cached = recolored.get(kind);
+  if (cached) return cached;
+  const { data } = unpack(kind), count = grids[kind].palette.length;
+  const area = new Array<number>(count).fill(0);
+  for (const material of data) if (material) area[material - 1]++;
+  const ranked = area.map((cells, index) => ({ cells, index })).sort((a, b) => b.cells - a.cells || a.index - b.index);
+  const swatches = ENEMY_TIER_SWATCHES[enemyTier(kind)], palette = new Array<string>(count);
+  ranked.forEach(({ index }, rank) => { palette[index] = swatches[Math.min(rank, swatches.length - 1)]; });
+  recolored.set(kind, palette);
+  return palette;
+}
+
 /** Close-up models use the sampled GLB grid. Crowd LOD votes on each 2³ block. */
 export function importedAirframe(kind: Kind, detailed: boolean) {
-  const grid: Grid = grids[kind], source = unpack(kind);
-  const palette = [[0, 0, 0], ...grid.palette.map(hex =>
+  const source = unpack(kind);
+  const palette = [[0, 0, 0], ...factionPalette(kind).map(hex =>
     [0, 2, 4].map(start => parseInt(hex.slice(start, start + 2), 16)))];
   const model = detailed ? source : coarseGrid(source, palette.length);
-  return { faces: buildFaces(model), palette, size: grid.size * (detailed ? 1 : 2) };
+  return { faces: buildFaces(model), palette, size: grids[kind].size * (detailed ? 1 : 2) };
 }
 
 /** Sample the converted drone's outline and livery for the 16/24-triangle swarm batch. */
@@ -80,7 +96,7 @@ export function importedGnat(detailed: boolean): BufferGeometry {
     -4.4 + 7.9 * (p.y - minY) / Math.max(1, maxY - minY),
   ]);
   const positions: number[] = [], colors: number[] = [];
-  const swatches = grids.gnat.palette.map(hex => new Color('#' + hex));
+  const swatches = factionPalette('gnat').map(hex => new Color('#' + hex));
   for (const [index, point] of outline.entries()) {
     const next = (index + 1) % segments;
     positions.push(0, 1.25, 0, ...vertices[next], ...vertices[index]);

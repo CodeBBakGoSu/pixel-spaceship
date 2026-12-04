@@ -2,10 +2,12 @@ import { FLIGHT_AUDIO } from './data/flight-audio.ts';
 import { WingAudio } from './wing-audio.ts';
 import type { WingFocus } from './wing-focus.ts';
 import { ACE } from './data/ace.ts';
+import type { WeaponId } from './data/items.ts';
 import { FlightAudio, type FlightAudioState, type FlightSound } from './flight-audio.ts';
 import { IMPACT_LAYERS, type ImpactCue } from './impact-audio.ts';
 import { ROSTER_CUE_COOLDOWN, synthesizeRosterCues, type RosterSound } from './roster-audio.ts';
-import { loadSfx, SFX_CUE_GAIN, type SfxCue, type SfxSamples } from './sfx-samples.ts';
+import { loadSfx, SFX_CUE_GAIN, type SfxCue, type SfxSamples, type WeaponCue } from './sfx-samples.ts';
+import { SurvivorMusic } from './survivor-music.ts';
 import type { AceTell, StageState } from './stage-types.ts';
 
 const MUTE_KEY = 'aster-wing.sfx-muted.v1';
@@ -14,6 +16,14 @@ const CUE_HEADROOM = 0.85;
 const SAMPLE_RATE = 24_000;
 const TAU = 2 * Math.PI;
 const EXPLOSION_VOICES = 4;
+const WEAPON_VOICES = 8;
+const WEAPON_COOLDOWN: Record<WeaponId, number> = {
+  twin: 0.11, pods: 0.16, seeker: 0.22, rail: 0.22, flak: 0.27,
+  ion: 0.30, drones: 0.18, phoenix: 0.25, 'bomb-bay': 0.35, arc: 0.22,
+};
+const XP_STREAK_SECONDS = 0.8;
+const HEARTBEAT_THRESHOLD = 0.25;
+const LEVEL_UP_NOTES = [392, 494, 659, 784] as const;
 const ACE_LOCK_PULSE_TICKS = 10;
 const ACE_LOCK_MIN_PULSE_TICKS = 5;
 const ACE_LOCK_WINDOW_TICKS = 6;
@@ -28,9 +38,11 @@ const ACE_LOCK_PULSE_FREQUENCY = 1125;
 const COOLDOWN_SECONDS = {
   hit: 0.20, graze: 0.08, warning: 1.5, muzzle: 0.09, roll: 0.21, parry: 0.12, ace_alert: 1.5,
   flyby: FLIGHT_AUDIO.cues.flyby.cooldown, cloud: FLIGHT_AUDIO.cues.cloud.cooldown,
+  pickup_xp: 0.09, level_up: 0.30, ui_pick: 0.10,
 };
-type SynthSound = Exclude<keyof typeof COOLDOWN_SECONDS, 'ace_alert'> | RosterSound;
-export type CombatSound = SynthSound | 'ace_alert' | 'explosion';
+type RewardSound = 'pickup_xp' | 'level_up' | 'ui_pick';
+type SynthSound = Exclude<keyof typeof COOLDOWN_SECONDS, 'ace_alert' | RewardSound> | RosterSound;
+export type CombatSound = SynthSound | RewardSound | 'ace_alert' | 'explosion';
 type ExplosionVoice = { source: AudioBufferSourceNode; strength: number };
 export type CacheCue = Extract<SfxCue, `cache_${string}`>;
 
@@ -44,7 +56,13 @@ interface AudioOutput {
   samples: SfxSamples;
   flight?: FlightAudio;
   wing?: WingAudio;
+  music?: SurvivorMusic;
+  combatFilter?: BiquadFilterNode;
 }
+
+type HeartbeatVoice = { source: AudioBufferSourceNode; gain: GainNode; level: number };
+
+const filterCeiling = (context: AudioContext) => Math.min(22_000, context.sampleRate * 0.48);
 
 type AceLockCueKind = 'pulse' | 'window';
 type AceLockVoice = {
@@ -104,6 +122,62 @@ function synthesizeWhoosh(context: AudioContext, sound: FlightSound): AudioBuffe
     const noise = noiseSeed / 0x80000000 - 1;
     lowPass += (filter + sweep * (1 - progress)) * (noise - lowPass);
     return gain * lowPass * attackDecay(elapsed, progress, attack);
+  });
+}
+
+// Compact local voices cover the first shot during loading and any unavailable sample.
+const WEAPON_TONE = {
+  twin:       { time: 0.14, pitch: 860, sweep: -0.48, overtone: 1.38, noise: 0.64, filter: 0.65, beat: 0.030 },
+  pods:       { time: 0.15, pitch: 270, sweep: -0.54, overtone: 2.20, noise: 0.38, filter: 0.17, beat: 0.055 },
+  seeker:     { time: 0.30, pitch: 480, sweep: 0.72, overtone: 2.72, noise: 0.66, filter: 0.32, beat: 0.055 },
+  rail:       { time: 0.43, pitch: 138, sweep: -0.30, overtone: 9.27, noise: 0.74, filter: 0.82, beat: 0.063 },
+  flak:       { time: 0.26, pitch: 106, sweep: -0.52, overtone: 3.10, noise: 0.72, filter: 0.20, beat: 0.048 },
+  ion:        { time: 0.36, pitch: 292, sweep: 0.39, overtone: 1.49, noise: 0.38, filter: 0.11, beat: 0.070 },
+  drones:     { time: 0.16, pitch: 1420, sweep: -0.48, overtone: 1.58, noise: 0.27, filter: 0.60, beat: 0.044 },
+  phoenix:    { time: 0.33, pitch: 196, sweep: 0.37, overtone: 2.34, noise: 0.86, filter: 0.28, beat: 0.065 },
+  'bomb-bay': { time: 0.44, pitch: 71, sweep: -0.43, overtone: 4.20, noise: 0.91, filter: 0.08, beat: 0.110 },
+  arc:        { time: 0.25, pitch: 1030, sweep: -0.64, overtone: 3.48, noise: 0.81, filter: 0.89, beat: 0.035 },
+} satisfies Record<WeaponId, { time: number; pitch: number; sweep: number; overtone: number; noise: number; filter: number; beat: number }>;
+
+function synthesizeWeapon(context: AudioContext, weapon: WeaponId, evolved: boolean): AudioBuffer {
+  const { time, pitch, sweep, overtone, noise, filter, beat } = WEAPON_TONE[weapon];
+  let noiseSeed = 0x1a60b42d, low = 0;
+  return synthesize(context, time + (evolved ? 0.13 : 0), (elapsed, progress) => {
+    noiseSeed = (Math.imul(noiseSeed, 1664525) + 1013904223) >>> 0;
+    low += filter * (noiseSeed / 0x8000_0000 - 1 - low);
+    const phase = TAU * pitch * elapsed * (1 + sweep * progress * 0.5);
+    const pulseTime = elapsed - Math.min(Math.floor(elapsed / beat), evolved ? 2 : 0) * beat;
+    const transient = Math.exp(-4 * pulseTime / beat) * Math.min(1, pulseTime / 0.002);
+    const ring = 0.35 * Math.sin(phase) + 0.23 * Math.sin(overtone * phase);
+    const evolution = evolved ? 0.21 * Math.sin((overtone + 0.5) * phase + 0.7 * Math.sin(TAU * 18 * elapsed)) : 0;
+    return (ring * (0.45 + 0.55 * transient) + evolution + noise * low * (0.28 + 0.62 * transient))
+      * attackDecay(elapsed, progress, weapon === 'ion' || weapon === 'phoenix' ? 0.025 : 0.003);
+  });
+}
+
+function synthesizeReward(context: AudioContext, sound: RewardSound): AudioBuffer {
+  switch (sound) {
+    case 'pickup_xp': return synthesize(context, 0.12, (elapsed, progress) => {
+      const phase = TAU * elapsed * (1150 + progress * 330);
+      return (0.39 * Math.sin(phase) + 0.15 * Math.sin(2.5 * phase)) * attackDecay(elapsed, progress, 0.002);
+    });
+    case 'level_up': return synthesize(context, 0.58, (elapsed, progress) =>
+      LEVEL_UP_NOTES.reduce((sum, hz, i) => {
+        const age = elapsed - i * 0.064;
+        return age < 0 ? sum : sum + 0.17 * Math.sin(TAU * hz * age) * Math.min(1, age / 0.006) * Math.exp(-4 * age);
+      }, 0) * (1 - progress));
+    case 'ui_pick': return synthesize(context, 0.13, (elapsed, progress) =>
+      (0.34 * Math.sin(TAU * 495 * elapsed) + 0.26 * Math.sin(TAU * 1811 * elapsed) * Math.exp(-75 * elapsed))
+      * attackDecay(elapsed, progress, 0.002));
+  }
+}
+
+function synthesizeHeartbeat(context: AudioContext): AudioBuffer {
+  const pulse = (age: number, hz: number) => age < 0 ? 0
+    : Math.sin(TAU * hz * age) * Math.min(1, age / 0.018) * Math.exp(-19 * age);
+  return synthesize(context, 2, elapsed => {
+    const beat = elapsed % 1;
+    return 0.5 * pulse(beat - 0.08, 51) + 0.32 * pulse(beat - 0.27, 59);
   });
 }
 
@@ -172,13 +246,23 @@ export class CombatAudio {
   private isMuted = storedMute();
   private level = DEFAULT_VOLUME;
   private readonly nextPlayAt: Partial<Record<CombatSound, number>> = {};
+  private readonly nextWeaponAt = new Map<WeaponId, number>();
+  private readonly weaponVoices = new Set<AudioBufferSourceNode>();
+  private readonly weaponFallbacks: Partial<Record<WeaponCue, AudioBuffer>> = {};
+  private readonly rewardFallbacks: Partial<Record<RewardSound, AudioBuffer>> = {};
+  private lastPickupAt = -Infinity;
+  private pickupStep = 0;
+  private heartbeat: HeartbeatVoice | undefined;
+  private heartbeatFallback: AudioBuffer | undefined;
   private readonly explosions: ExplosionVoice[] = [];
   private readonly impactVoices: Partial<Record<ImpactCue, AudioBufferSourceNode>> = {};
   private cacheVoice: AudioBufferSourceNode | undefined;
   private pendingCache: { cue: CacheCue; until: number } | undefined;
   private warningUntil = 0;
   private readonly debugSamples: boolean;
+  private readonly survivors: boolean;
   private detuneSeed = 0x3aa1197b;
+  private weaponPitchSeed = 0x4f6b8962;
   private aceLockKey: string | null = null;
   private aceLockWindowPlayed = false;
   private aceLockWindowScheduled = false;
@@ -191,8 +275,9 @@ export class CombatAudio {
   private readonly aceLockVoices: AceLockVoice[] = [];
   private aceLockEffectsDucked = false;
 
-  constructor(debugSamples = false) {
+  constructor(debugSamples = false, survivors = false) {
     this.debugSamples = debugSamples;
+    this.survivors = survivors;
   }
 
   get wing(): WingAudio | undefined {
@@ -223,9 +308,12 @@ export class CombatAudio {
   setMuted(muted: boolean): void {
     if (this.isMuted === muted) return;
     this.isMuted = muted;
-    if (muted) { this.pendingCache = undefined; this.output?.wing?.reset(); }
+    if (muted) { this.pendingCache = undefined; this.output?.wing?.reset(); this.stopWeapons(); }
     this.updateGain();
-    if (muted) this.stopAceLockVoice();
+    if (muted) {
+      this.stopAceLockVoice();
+      this.pauseSurvivorAudio();
+    }
     if (typeof window !== 'undefined') {
       try { window.localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); }
       catch { /* Keep the preference in memory when storage is unavailable. */ }
@@ -235,9 +323,12 @@ export class CombatAudio {
   setVolume(volume: number): void {
     if (!Number.isFinite(volume)) return;
     this.level = Math.max(0, Math.min(1, volume));
-    if (this.level === 0) { this.pendingCache = undefined; this.output?.wing?.reset(); }
+    if (this.level === 0) { this.pendingCache = undefined; this.output?.wing?.reset(); this.stopWeapons(); }
     this.updateGain();
-    if (this.level === 0) this.stopAceLockVoice();
+    if (this.level === 0) {
+      this.stopAceLockVoice();
+      this.pauseSurvivorAudio();
+    }
   }
 
   // Call synchronously from a user gesture so browsers can allow playback.
@@ -255,7 +346,17 @@ export class CombatAudio {
         master.gain.value = this.isMuted ? 0 : this.level;
         const effects = context.createGain();
         effects.gain.value = 1;
-        effects.connect(master);
+        let combatFilter: BiquadFilterNode | undefined;
+        let music: SurvivorMusic | undefined;
+        if (this.survivors) {
+          combatFilter = context.createBiquadFilter();
+          combatFilter.type = 'lowpass';
+          combatFilter.frequency.value = filterCeiling(context);
+          combatFilter.Q.value = Math.SQRT1_2;
+          combatFilter.connect(master);
+          music = new SurvivorMusic(context, combatFilter);
+        }
+        effects.connect(combatFilter ?? master);
         const rewards = context.createGain();
         rewards.connect(master);
         const headroom = context.createGain();
@@ -266,11 +367,23 @@ export class CombatAudio {
         headroom.connect(limiter);
         limiter.connect(context.destination);
         const samples: SfxSamples = {};
-        this.output = { context, master, effects, rewards, buffers: synthesizeCues(context), aceLockCues: lockPulseCues(context), samples };
+        this.output = { context, master, effects, rewards, buffers: synthesizeCues(context), aceLockCues: lockPulseCues(context), samples,
+          combatFilter, music };
+        if (this.survivors) {
+          // Prep the first weapon and pickup off the gesture's synchronous work.
+          const warm = () => {
+            if (context && context.state !== 'closed') {
+              this.weaponFallbacks.wpn_twin ??= synthesizeWeapon(context, 'twin', false);
+              this.rewardFallbacks.pickup_xp ??= synthesizeReward(context, 'pickup_xp');
+            }
+          };
+          if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout: 250 });
+          else window.setTimeout?.(warm, 0);
+        }
         if (typeof context.decodeAudioData === 'function') {
           void loadSfx(context, samples, name => {
             if (name === this.pendingCache?.cue) this.flushCache();
-          }).then(() => {
+          }, this.survivors).then(() => {
             if (this.debugSamples) console.info('[audio] Decoded SFX', Object.keys(samples).sort().join(', '));
           });
         }
@@ -287,15 +400,73 @@ export class CombatAudio {
   setSuspended(suspended: boolean): void {
     if (suspended === this.suspended) return;
     this.suspended = suspended;
-    if (suspended) this.stopAceLockVoice();
-    if (suspended) { this.pendingCache = undefined; this.output?.wing?.reset(); }
+    if (suspended) {
+      this.stopAceLockVoice();
+      this.pauseSurvivorAudio();
+    }
+    if (suspended) { this.pendingCache = undefined; this.output?.wing?.reset(); this.stopWeapons(); }
     const context = this.output?.context;
     if (!context || context.state === 'closed') return;
     // Submit both requests, even if a quick visibility reversal races the state change.
     void (suspended ? context.suspend() : context.resume()).catch(() => {});
   }
 
-  play(sound: CombatSound, strength = 1): void {
+  playWeapon(weaponId: WeaponId, evolved: boolean): void {
+    const output = this.output;
+    if (!output || this.isMuted || this.level === 0 || this.suspended || output.context.state !== 'running') return;
+    const { context, samples } = output;
+    const now = context.currentTime;
+    if (this.weaponVoices.size >= WEAPON_VOICES || now < (this.nextWeaponAt.get(weaponId) ?? 0)) return;
+    const stem = weaponId === 'bomb-bay' ? 'bomb' : weaponId;
+    const cue = evolved ? `wpn_${stem}_evo` as const : `wpn_${stem}` as const;
+    const source = context.createBufferSource(), gain = context.createGain();
+    source.buffer = samples[cue]?.buffer ?? (this.weaponFallbacks[cue] ??= synthesizeWeapon(context, weaponId, evolved));
+    this.weaponPitchSeed = (Math.imul(this.weaponPitchSeed, 1664525) + 1013904223) >>> 0;
+    source.playbackRate.value = 0.96 + 0.08 * this.weaponPitchSeed / 0x1_0000_0000;
+    gain.gain.value = SFX_CUE_GAIN[cue];
+    source.connect(gain);
+    gain.connect(output.effects);
+    source.onended = () => {
+      this.weaponVoices.delete(source);
+      source.disconnect();
+      gain.disconnect();
+    };
+    this.weaponVoices.add(source);
+    this.nextWeaponAt.set(weaponId, now + WEAPON_COOLDOWN[weaponId]);
+    source.start(now);
+  }
+
+  stopWeapons(): void {
+    for (const source of this.weaponVoices) source.stop();
+    this.weaponVoices.clear();
+    this.nextWeaponAt.clear();
+  }
+
+  playPickupXp(): void {
+    const output = this.output;
+    if (!output || this.isMuted || this.level === 0 || this.suspended || output.context.state !== 'running') return;
+    const now = output.context.currentTime;
+    this.pickupStep = now - this.lastPickupAt < XP_STREAK_SECONDS ? Math.min(7, this.pickupStep + 1) : 0;
+    this.lastPickupAt = now;
+    this.play('pickup_xp', 1, 2 ** (this.pickupStep / 12));
+  }
+
+  duckMusic(level: number, seconds: number): void {
+    this.output?.music?.duck(level, seconds);
+  }
+
+  muffleHit(): void {
+    const output = this.output;
+    const filter = output?.combatFilter;
+    if (!output || !filter || output.context.state !== 'running') return;
+    const now = output.context.currentTime;
+    const cutoff = filter.frequency;
+    cutoff.cancelScheduledValues(now);
+    cutoff.setValueAtTime(700, now);
+    cutoff.exponentialRampToValueAtTime(filterCeiling(output.context), now + 0.35);
+  }
+
+  play(sound: CombatSound, strength = 1, playbackRate = 1): void {
     if (this.isMuted || this.level === 0 || this.suspended || !this.output) return;
     const { context, buffers, samples } = this.output;
     if (context.state !== 'running') return;
@@ -304,7 +475,9 @@ export class CombatAudio {
     const decoded = samples[sampleCue];
     const voice = decoded && sound === 'tell:missile' ? 'warning' : sound;
     if (now < (this.nextPlayAt[voice] ?? 0)) return;
-    const destination = sound === 'flyby' || sound === 'cloud' ? this.output.flight?.bus : this.output.effects;
+    const reward = sound === 'pickup_xp' || sound === 'level_up' || sound === 'ui_pick';
+    const destination = sound === 'flyby' || sound === 'cloud' ? this.output.flight?.bus
+      : reward ? this.output.rewards : this.output.effects;
     if (!destination) return;
 
     if (sound === 'explosion' && this.explosions.length === EXPLOSION_VOICES) {
@@ -317,13 +490,14 @@ export class CombatAudio {
       replaced.source.stop(now);
     }
 
-    const fallback = sound === 'explosion' ? buffers.hit : sound === 'ace_alert' ? buffers.warning : buffers[sound];
-    const buffer = decoded?.buffer ?? fallback;
+    const buffer = decoded?.buffer ?? (reward ? this.rewardFallbacks[sound] ??= synthesizeReward(context, sound)
+      : sound === 'explosion' ? buffers.hit : sound === 'ace_alert' ? buffers.warning : buffers[sound]);
     const source = context.createBufferSource();
     source.buffer = buffer;
-    const gain = decoded || sound === 'explosion' ? context.createGain() : undefined;
+    if (playbackRate !== 1) source.playbackRate.value = playbackRate;
+    const gain = decoded || reward || sound === 'explosion' ? context.createGain() : undefined;
     if (gain) {
-      gain.gain.value = (decoded ? SFX_CUE_GAIN[sampleCue] : 1) * strength;
+      gain.gain.value = (decoded || reward ? SFX_CUE_GAIN[sampleCue] : 1) * strength;
       source.connect(gain);
       gain.connect(destination);
     } else source.connect(destination);
@@ -352,7 +526,8 @@ export class CombatAudio {
     }
     if (sound === 'explosion') return;
     const cooldown = COOLDOWN_SECONDS[voice as keyof typeof COOLDOWN_SECONDS] ?? ROSTER_CUE_COOLDOWN;
-    this.nextPlayAt[voice] = now + (voice === 'graze' || voice === 'hit' ? cooldown : Math.max(cooldown, buffer.duration));
+    const rapidCue = voice === 'graze' || voice === 'hit' || voice === 'pickup_xp';
+    this.nextPlayAt[voice] = now + (rapidCue ? cooldown : Math.max(cooldown, buffer.duration));
   }
 
   updateAceLock(state: StageState, active: boolean, performanceTime = performance.now()): void {
@@ -615,6 +790,60 @@ export class CombatAudio {
       && output.context.state === 'running';
     if (audible && !output.flight) output.flight = new FlightAudio(output.context, output.master, this.play.bind(this), output.samples);
     output.flight?.update(state, boostAmount, clearance, cloudPass, audible);
+  }
+
+  updateSurvivorAudio(state: Pick<StageState, 'run' | 'phase' | 'tick' | 'paused' | 'hull' | 'maxHull'>, active: boolean): void {
+    const output = this.output;
+    if (!output || !state.run) return;
+    const audible = active && !state.paused && !this.isMuted && this.level > 0 && !this.suspended
+      && output.context.state === 'running';
+    output.music?.update(state, audible);
+
+    const combat = state.phase === 'playing' || state.phase === 'draft' || state.phase === 'chest';
+    const ratio = state.hull / state.maxHull;
+    if (!audible || !combat || !(ratio > 0 && ratio <= HEARTBEAT_THRESHOLD)) {
+      this.stopHeartbeat();
+      return;
+    }
+    const sample = output.samples.heartbeat_low;
+    const buffer = sample?.buffer ?? (this.heartbeatFallback ??= synthesizeHeartbeat(output.context));
+    const strength = 0.32 + 0.68 * (1 - ratio / HEARTBEAT_THRESHOLD);
+    const level = strength * 0.18;
+    const now = output.context.currentTime;
+    let voice = this.heartbeat;
+    if (voice?.source.buffer !== buffer) {
+      this.stopHeartbeat();
+      const source = output.context.createBufferSource(), gain = output.context.createGain();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = sample?.loop?.start ?? 0;
+      source.loopEnd = sample?.loop?.end ?? buffer.duration;
+      gain.gain.value = 0;
+      source.connect(gain);
+      gain.connect(output.master);
+      source.onended = () => { source.disconnect(); gain.disconnect(); };
+      this.heartbeat = voice = { source, gain, level: 0 };
+      source.start(now, source.loopStart);
+    }
+    if (voice && voice.level !== level) {
+      voice.level = level;
+      voice.gain.gain.setTargetAtTime(level, now, 0.10);
+    }
+  }
+
+  private stopHeartbeat(): void {
+    const voice = this.heartbeat;
+    const output = this.output;
+    if (!voice || !output) return;
+    this.heartbeat = undefined;
+    const now = output.context.currentTime;
+    voice.gain.gain.setTargetAtTime(0, now, 0.02);
+    voice.source.stop(now + 0.08);
+  }
+
+  private pauseSurvivorAudio(): void {
+    this.output?.music?.pause();
+    this.stopHeartbeat();
   }
 
   private updateGain(): void {

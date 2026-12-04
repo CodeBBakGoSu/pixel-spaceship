@@ -7,6 +7,7 @@ import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { makeEnemy } from '../src/stage-enemies.ts';
 import { runStats } from '../src/progression.ts';
 import { advanceSupportWeapons } from '../src/support-weapons.ts';
+import { hurtPlayer } from '../src/stage-combat.ts';
 import { threatBudgetAt, trySpendThreat } from '../src/threat-budget.ts';
 
 const ground = () => 35;
@@ -39,6 +40,28 @@ test('restoring a phase boundary preserves the deterministic state and the next 
     stepStage(restored, input, ground);
   }
   assert.equal(JSON.stringify(restored), JSON.stringify(original));
+});
+
+test('a checkpoint preserves the grit charge while older saves start ready', () => {
+  const state = stateAt(7200);
+  state.hull = 1;
+  hurtPlayer(state);
+  assert.equal(state.lastStandReadyAt, 9900);
+  const serialized = encodeCheckpoint(state);
+  const restored = decodeCheckpoint(serialized, ground);
+  assert.equal(restored.lastStandReadyAt, 9900);
+  assert.equal(restored.invulnerability, 0.75);
+  restored.invulnerability = 0;
+  hurtPlayer(restored);
+  assert.equal(restored.hull, 0);
+
+  const oldSave = JSON.parse(serialized);
+  delete oldSave.state.lastStandReadyAt;
+  oldSave.state.invulnerability = 0;
+  const migrated = decodeCheckpoint(JSON.stringify(oldSave), ground);
+  hurtPlayer(migrated);
+  assert.equal(migrated.hull, 1);
+  assert.equal(migrated.lastStandReadyAt, 9900);
 });
 
 test('releasing boost after loading an older boosting checkpoint decelerates from sustained thrust', () => {
@@ -162,11 +185,11 @@ test('a v2 Survivors checkpoint keeps its build and health fraction in the 100-H
   state.chests.next = 2;
 
   const restored = decodeCheckpoint(JSON.stringify(envelope), ground);
-  assert.deepEqual([restored.hull, restored.maxHull, restored.hangar.hull], [78, 125, 10]);
+  assert.deepEqual([restored.hull, restored.maxHull, restored.hangar.hull], [109, 175, 10]);
   assert.deepEqual(restored.run.statLevels, { 'stat-atk': 2 });
   assert.deepEqual(restored.run.weaponLevels, { twin: 5 });
   assert.deepEqual(restored.run.buffLevels, { 'hull-plating': 1 });
-  assert.equal(restored.enemies[0].hp, 20);
+  assert.equal(restored.enemies[0].hp, 47);
   assert.equal(restored.chests.next, undefined);
   assert.equal(restored.midbossSchedule.next, 1);
   assert.equal(new Set(restored.draft).size, 3);

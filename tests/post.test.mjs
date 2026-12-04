@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Mesh, MeshBasicMaterial, PlaneGeometry, Scene, ShaderChunk, ShaderLib, Texture } from 'three';
 import { HostileVisuals } from '../src/hostile-visuals.ts';
-import { choosePostTier, FlightPost, installSteppedHaze, vignetteAmount, vignetteRadius, visibleHazeCutoff } from '../src/post.ts';
+import { choosePostTier, FlightPost, installSteppedHaze, lowHullDesaturation, vignetteAmount, vignetteRadius, visibleHazeCutoff } from '../src/post.ts';
 
 test('phone post omits desktop effects and disabling flight effects selects the off tier', () => {
   assert.equal(choosePostTier(false, true), 'desktop');
@@ -18,6 +18,20 @@ test('boost strengthens the vignette and brings its inner edge closer to the cen
   assert.ok(vignetteRadius(0) > vignetteRadius(0.5));
   assert.ok(vignetteRadius(0.5) > vignetteRadius(1));
   assert.equal(vignetteRadius(1), vignetteRadius(2));
+});
+
+test('low hull desaturation is dormant above one quarter and rises towards empty hull', () => {
+  assert.equal(lowHullDesaturation(26, 100), 0);
+  assert.equal(lowHullDesaturation(25, 100), 0.25);
+  assert.ok(Math.abs(lowHullDesaturation(12, 96) - 0.30) < 1e-10);
+  assert.equal(lowHullDesaturation(0, 100), 0.35);
+  assert.equal(lowHullDesaturation(0, 0), 0);
+  const post = new FlightPost(new Texture());
+  post.resize(800, 450, 'phone');
+  post.prepare({}, 0, 0, 0, 0.32);
+  assert.equal(post.mesh.material.uniforms.desaturation.value, 0.32);
+  post.prepare({}, 0);
+  assert.equal(post.mesh.material.uniforms.desaturation.value, 0);
 });
 
 test('the terrain projection ends where stepped haze first reaches full sky color', () => {
@@ -89,4 +103,24 @@ test('only desktop issues the pair of half-resolution blur passes and reuses the
   assert.equal(post.mesh.material.uniforms.bloomAmount.value, 0);
   assert.equal(post.mesh.material.uniforms.vignette.value, 0);
   assert.equal(post.mesh.material.uniforms.cloudFlash.value, 0);
+});
+
+test('post prewarming compiles both desktop blur variants against their render targets', () => {
+  const renderer = {
+    target: null, compiled: [],
+    getRenderTarget() { return this.target; },
+    setRenderTarget(target) { this.target = target; },
+    compile(scene) { this.compiled.push({ target: this.target, material: scene.children[0].material }); },
+  };
+  const post = new FlightPost(new Texture());
+  post.resize(800, 450, 'phone');
+  post.prewarm(renderer);
+  assert.equal(renderer.compiled.length, 0);
+  post.resize(800, 450, 'desktop');
+  post.prewarm(renderer);
+  assert.equal(renderer.compiled.length, 2);
+  const [horizontal, vertical] = renderer.compiled;
+  assert.notEqual(horizontal.material, vertical.material);
+  assert.notEqual(horizontal.target, vertical.target);
+  assert.equal(renderer.target, null);
 });

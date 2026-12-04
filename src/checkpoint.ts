@@ -105,6 +105,8 @@ export function decodeCheckpoint(raw: string | null, ground?: Ground): StageStat
     if (state.phase === 'draft' && Array.isArray(state.run.cards)) state.draft = restoreRunDraft(state.run).map(card => card.id);
     if (state.player.pitch === undefined) state.player.pitch = 0;
     else if (!Number.isFinite(state.player.pitch)) return null;
+    if (state.lastStandReadyAt !== undefined
+      && (!Number.isSafeInteger(state.lastStandReadyAt) || state.lastStandReadyAt < 0)) return null;
     state.profile.metrics = normalizeMetrics(state.profile.metrics);
     state.metrics = normalizeMetrics(state.metrics);
     if (!Array.isArray(state.killAltitudeTicks)) {

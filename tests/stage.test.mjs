@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { SURVIVOR_XP_SCALE } from '../src/data/run-balance.ts';
 import assert from 'node:assert/strict';
 import { activeAce, createStage, dropMagnet, endTick, parseStageOptions, stepStage } from '../src/stage.ts';
 import { autopilotInput, seekStage } from '../src/autoplay.ts';
@@ -52,6 +53,18 @@ test('the title launches a one-life sortie in cruise with both weapons', () => {
   assert.equal(state.rearBombs.length, 0);
   assert.equal(state.twinRank, 1);
   assert.equal(state.podRank, 1);
+});
+
+test('Survivors toggles between top and chase while Legacy still cycles through cockpit', () => {
+  const legacy = stage('?autoplay=1&view=top');
+  const survivor = stage('?autoplay=1&mode=survivors&view=top');
+  const cockpitFixture = stage('?mode=survivors&fixture=stack&view=cockpit');
+  const toggle = state => run(state, 1, { toggleView: true }).view;
+
+  assert.deepEqual([toggle(legacy), toggle(legacy), toggle(legacy)], ['chase', 'cockpit', 'overhead']);
+  assert.deepEqual([toggle(survivor), toggle(survivor), toggle(survivor)], ['chase', 'overhead', 'chase']);
+  assert.equal(cockpitFixture.view, 'cockpit');
+  assert.equal(toggle(cockpitFixture), 'overhead');
 });
 
 test('the stack fixture has the same planar contact at 75, 125 and 180 m in every view', () => {
@@ -129,7 +142,7 @@ test('salvage captures within the planar radius and arrives on its fixed deadlin
   state.enemies = [];
   const { x, z } = state.player;
   state.pickups = [
-    { id: 10, x, z: z + 60, alt: 75, xp: 2, born: state.tick },
+    { id: 10, x, z: z + 40, alt: 75, xp: 2, born: state.tick },
     { id: 11, x: x + 100, z, alt: 180, xp: 3, born: state.tick },
   ];
   run(state, 1);
@@ -152,7 +165,7 @@ test('salvage captures within the planar radius and arrives on its fixed deadlin
   assert.ok(Math.hypot(captured.x - straightX, captured.z - straightZ) > 0.1, 'the path bends to a wing side');
   assert.equal(state.salvage, 0);
   while (state.tick < deadline) run(state, 1);
-  assert.equal(state.xp, 2);
+  assert.equal(state.xp, 2 * SURVIVOR_XP_SCALE);
   assert.equal(state.salvage, 2);
   assert.equal(state.run.credits, 2);
   assert.equal(state.pickups.includes(captured), false);
@@ -162,6 +175,7 @@ test('salvage captures within the planar radius and arrives on its fixed deadlin
 test('global magnet captures only existing salvage and credits each orb at its hull-arrival deadline', () => {
   const state = stage('?mode=survivors&t=0');
   state.enemies = [];
+  state.level = 30; // keep the credited orbs below the next draft so the clock keeps running
   const p = state.player;
   const magnet = { id: 50, kind: 'magnet', x: p.x, z: p.z + 1, alt: p.altitude + 16, xp: 0, born: state.tick };
   const otherMagnet = { id: 54, kind: 'magnet', x: p.x + 800, z: p.z + 800, alt: p.altitude, xp: 0, born: state.tick };

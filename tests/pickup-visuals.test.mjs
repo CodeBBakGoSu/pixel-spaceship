@@ -91,7 +91,7 @@ test('magnet drops use a distinct red-and-blue contact marker', () => {
 test('salvage trail appears only during the final capture segment', () => {
   const state = createStage(parseStageOptions('?mode=survivors&t=0'));
   state.enemies = [];
-  const pickup = { id: 4, x: state.player.x, z: state.player.z + 60, alt: 75, xp: 1, born: 0 };
+  const pickup = { id: 4, x: state.player.x, z: state.player.z + 40, alt: 75, xp: 1, born: 0 };
   state.pickups = [pickup];
   const visuals = new PickupVisuals();
   stepStage(state);

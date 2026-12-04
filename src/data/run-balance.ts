@@ -10,10 +10,21 @@ export const MAGNET_DROP_CHANCE = 0.05;
 export const SALVAGE_CAPTURE_TICKS = 36;
 export const RUN_BEACON_LEAD_SECONDS = 15;
 export const ECHO_RATE_BONUS = 0.35;
-export const SURVIVOR_START_HULL = 100;
+export const SURVIVOR_START_HULL = 150;
+// Per-hit ceilings after phase scaling: late phases hit more often, not for a third of the hull at once.
+export const SURVIVOR_BOLT_DAMAGE = 22;
+export const SURVIVOR_COLLISION_DAMAGE = 26;
+export const SURVIVOR_GRIT = { hullRatio: 0.25, damageScale: 0.75, cooldownSeconds: 45, invulnerabilitySeconds: 0.75 } as const;
+export const SURVIVOR_LEVEL_HULL = { perLevel: 0.025, elitePerLevel: 0.05, cap: 1.6, eliteCap: 2 } as const;
+// Regular fire cadence and bolt speed tighten as the sortie advances.
+export const SURVIVOR_PHASE_TEMPO = {
+  coast: { fireInterval: 1, boltSpeed: 1 }, skirmish: { fireInterval: 0.92, boltSpeed: 1.05 },
+  siege: { fireInterval: 0.84, boltSpeed: 1.1 }, storm: { fireInterval: 0.78, boltSpeed: 1.15 }, ace: { fireInterval: 0.78, boltSpeed: 1.15 },
+} as const;
+export const SURVIVOR_FIRST_SHOT_SCALE = 0.6;
 export const REGULAR_FIRE_INTERVAL_SCALE = 0.62;
-export const SURVIVOR_XP_SCALE = 1.15;
-export const PHASE_REPAIR_HULL = 15;
+export const SURVIVOR_XP_SCALE = 2;
+export const PHASE_REPAIR_HULL = 45;
 export const PHASE_REPAIR_SECONDS = [105, 225, 345, 465] as const;
 export const PHASE_CREDIT_BONUS = 25;
 export const BILL_CREDIT_BONUS = 25;
@@ -22,11 +33,11 @@ export const WEAPON_FX_LIMIT = 64;
 
 export const PLAYER_PROJECTILES = {
   boltSpeed: scaleTravel(320), reversalSpeed: scaleTravel(485), strafeSpeed: scaleTravel(230),
-  strafeMinRange: scaleTravel(28), strafeRange: scaleTravel(135),
+  strafeMinRange: scaleTravel(16), strafeRange: scaleTravel(70),
 } as const;
 
 export const REAR_ORDNANCE = {
-  bomb: { proximity: scaleTravel(16), clearRadius: scaleTravel(40) },
+  bomb: { proximity: scaleTravel(16), clearRadius: scaleTravel(28) },
   flare: { aftOffset: scaleTravel(8), kick: scaleTravel(70), fanSpacing: scaleTravel(3.4), lateralSpeed: scaleTravel(10) },
 } as const;
 

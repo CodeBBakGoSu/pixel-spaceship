@@ -62,6 +62,10 @@ test('minute-six Crosswing and Twin Chaser tells serialize when the first reserv
       activeUntilTick: state.tick + 300, bearing: Math.PI / 2 },
     { tick: state.tick - 120, source: 'ace:two', points: 2, activeFromTick: state.tick - 120,
       activeUntilTick: state.tick + 300, bearing: Math.PI },
+    { tick: state.tick - 180, source: 'ace:three', points: 2, activeFromTick: state.tick - 180,
+      activeUntilTick: state.tick + 300, bearing: -Math.PI / 2 },
+    { tick: state.tick - 240, source: 'ace:four', points: 2, activeFromTick: state.tick - 240,
+      activeUntilTick: state.tick + 300, bearing: -Math.PI / 4 },
   );
 
   advanceEnemies(state, flat);
@@ -150,6 +154,8 @@ test('seed 3 assisted stepStage Manta descends to its captured height and exits 
   const world = new World();
   const ground = (x, z) => world.height(x, z);
   const state = createStage(parseStageOptions('?autoplay=1&mode=survivors&seed=3'), ground);
+  // Keep the autopilot alive to the Manta beat; this checks the Manta path, not survival.
+  state.hull = state.maxHull = 5000;
   const scheduledTick = 260 * TICKS_PER_SECOND;
   let actualSpawnTick, firstAttackTick, warning, exitStarted, exited, descended = false;
   for (let frame = 0; frame < 275 * TICKS_PER_SECOND && !exited; frame++) {

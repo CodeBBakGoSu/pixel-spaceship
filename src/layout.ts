@@ -3,7 +3,7 @@ import { LEGACY_PHONE_BUFFER, MEDIUM_PHONE_WIDTH_FRACTION, RENDER_QUALITY, type 
 
 export type Insets = { top: number; right: number; bottom: number; left: number };
 export type Rect = { x: number; y: number; width: number; height: number };
-type SurvivorHudLayout = { xp: Rect; status: Rect; combat: Rect; bill: Rect };
+type SurvivorHudLayout = { xp: Rect; panel: Rect; bill: Rect };
 export type HudLayout = { hud: Rect; boss: Rect; radio: Rect; objective: Rect; radar: Rect; alt: Rect; survivor?: SurvivorHudLayout };
 export type CockpitLayout = {
   compact: boolean;
@@ -28,32 +28,27 @@ function survivorLayout(width: number, height: number, safe: Insets, controlsTop
   const left = safe.left + margin, right = width - safe.right - margin, usableWidth = right - left;
   const center = (w: number) => left + (usableWidth - w) / 2;
   const end = controlsTop ?? height - safe.bottom;
-  const landscapeDock = phone && !portrait && short && width - safe.left - safe.right >= 650;
-  const combatHeight = portrait ? 62 : short ? 46 : 60;
-  const combatWidth = Math.min(usableWidth, 824);
-  const combat = landscapeDock ? rect(safe.left + 152, end + 7, width - safe.left - safe.right - 219, combatHeight)
-    : rect(center(combatWidth), end - combatHeight - (phone ? 5 : 10), combatWidth, combatHeight);
-
-  const xp = rect(0, safe.top, width, short ? 18 : 22);
-  const statusWidth = Math.min(456, usableWidth - (portrait ? 50 : 0));
-  const status = rect(portrait ? left : center(statusWidth), xp.y + xp.height + (short ? 3 : 5), statusWidth, short ? 29 : phone ? 44 : 40);
-  const bossWidth = Math.min(456, portrait ? usableWidth : usableWidth * 0.53);
-  const boss = rect(center(bossWidth), status.y + status.height + (short ? 3 : 4), bossWidth, short ? 27 : portrait ? 32 : 42);
-  const flightWidth = portrait ? Math.min(204, Math.round(usableWidth * 0.52))
-    : Math.min(305, Math.round((usableWidth - bossWidth) / 2) - 7);
-  const hud = rect(left, portrait ? boss.y + boss.height + 4 : boss.y, flightWidth, portrait || short ? 37 : 42);
-  const radio = rect(left, hud.y + hud.height + 5, flightWidth, portrait || short ? 54 : 72);
+  const beside = usableWidth >= 630 || (short && !portrait && usableWidth >= 460);
+  const xp = rect(0, safe.top, width, short ? 5 : 6);
+  const panelWidth = Math.min(600, usableWidth);
+  const panel = rect(center(panelWidth), xp.y + xp.height + 4, panelWidth, short ? 54 : 68);
+  const bossWidth = beside ? Math.min(440, Math.round(usableWidth * 0.53)) : panelWidth;
+  const boss = rect(center(bossWidth), panel.y + panel.height + 4, bossWidth, short ? 22 : 30);
+  const flightWidth = beside ? Math.min(305, Math.floor((usableWidth - bossWidth) / 2) - 7)
+    : Math.min(230, Math.round(usableWidth * 0.54));
+  const hud = rect(left, beside ? boss.y : boss.y + boss.height + 4, flightWidth, short ? 34 : 38);
+  const radio = rect(left, hud.y + hud.height + 5, flightWidth, short ? 52 : 54);
   const radarSize = short ? 62 : 88;
-  const billRight = portrait ? right : right - radarSize - 17;
-  const billX = portrait ? left + flightWidth + 6 : billRight - Math.min(235, Math.round(usableWidth * 0.23));
-  const bill = rect(billX, portrait ? hud.y : boss.y + radarSize + 5, billRight - billX, portrait ? 120 : 104);
-  const objectiveWidth = portrait ? usableWidth : Math.min(500, usableWidth - 2 * (flightWidth + 8));
-  const objectiveY = portrait ? Math.max(radio.y + radio.height, bill.y + bill.height) + 4 : boss.y + boss.height + 5;
+  const billRight = beside ? right - radarSize - 17 : right;
+  const billX = beside ? billRight - Math.min(235, Math.round(usableWidth * 0.23)) : left + flightWidth + 6;
+  const bill = rect(billX, hud.y + (beside ? radarSize + 54 : 49), billRight - billX, beside ? 104 : 66);
+  const objectiveWidth = beside ? Math.min(500, usableWidth - 2 * (flightWidth + 8)) : usableWidth;
+  const objectiveY = (beside ? boss.y + boss.height : Math.max(radio.y + radio.height, bill.y + bill.height)) + 4;
   const objective = rect(center(objectiveWidth), objectiveY, objectiveWidth, short ? 18 : 22);
-  const radar = rect(right - radarSize, portrait ? objective.y + objective.height + 6 : boss.y, radarSize, radarSize);
+  const radar = rect(right - radarSize, beside ? hud.y + 49 : objective.y + objective.height + 6, radarSize, radarSize);
   const altY = Math.max(radar.y + radar.height + 6, objective.y + objective.height + 6);
-  const alt = rect(right - 46, altY, 46, Math.max(0, Math.min(height * 0.42, combat.y - altY - 5)));
-  return { hud, boss, radio, objective, radar, alt, survivor: { xp, status, combat, bill } };
+  const alt = rect(right - 46, altY, 46, Math.max(0, Math.min(height * 0.42, end - altY - 5)));
+  return { hud, boss, radio, objective, radar, alt, survivor: { xp, panel, bill } };
 }
 
 export function desktopLayout(width: number, height: number, safe: Insets, survivors = false): HudLayout {
@@ -153,15 +148,14 @@ export function phoneLayout(width: number, height: number, safe: Insets, view: S
   const bufferWidth = portrait ? portraitWidth : clamp(Math.round(landscapeHeight * width / height), minWidth, maxWidth);
   const buffer = { width: bufferWidth, height: Math.round(bufferWidth * height / width) };
   const survivor = survivorHud?.survivor;
-  const bottom = survivor ? Math.min(survivor.combat.y - 4, controls.y) : controls.y;
-  const cockpit = view === 'cockpit' ? cockpitLayout(width, height, safe, objective, controls, controls.y - bottom) : null;
+  const cockpit = view === 'cockpit' ? cockpitLayout(width, height, safe, objective, controls) : null;
   const dashboard = cockpit?.dashboard ?? null;
-  const fieldTop = objective.y + objective.height + 4, fieldBottom = dashboard ? dashboard.y : bottom;
+  const fieldTop = objective.y + objective.height + 4, fieldBottom = dashboard?.y ?? controls.y;
   const playfield = rect(left, fieldTop, usableWidth, Math.max(0, fieldBottom - fieldTop));
   const radarSize = Math.min(76, Math.max(20, playfield.height - 8));
   const alt = rect(right - 30, fieldTop + 2, 30, Math.max(0, playfield.height - 4));
   const radar = rect(alt.x - 4 - radarSize, fieldTop + 4, radarSize, radarSize);
-  const pause = survivor ? rect(right - 44, survivor.status.y, 44, 44) : rect(hud.x + hud.width - 44, hud.y + 6, 44, 44);
+  const pause = survivor ? rect(right - 44, hud.y, 44, 44) : rect(hud.x + hud.width - 44, hud.y + 6, 44, 44);
   const stickSize = portrait ? clamp(Math.round(width * 0.25), 88, 100) : 80;
   const stick = rect(controls.x + 12, controls.y + (controls.height - stickSize) / 2 + 3, stickSize, stickSize);
   const audio = rect(stick.x + stick.width + 9, controls.y + 9, 44, 44);

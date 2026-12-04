@@ -31,7 +31,7 @@ function bolt(x, z, alt, vx, vz, damage = 30) {
 
 test('the early shield reserves a seat with a fly-out even when the coast is full', () => {
   const s = stage(29);
-  s.enemies = Array.from({ length: 8 }, (_, i) => makeEnemy(s, 75, 60 - i * 25, 1, 'patrol'));
+  s.enemies = Array.from({ length: 9 }, (_, i) => makeEnemy(s, 75, 60 - i * 25, 1, 'patrol'));
   advanceWingEncounters(s, ground);
   assert.equal(s.enemies.filter(e => e.leaveAt).length, 1);
   for (const e of s.enemies)
@@ -65,7 +65,7 @@ test('front plating protects the charging bomber even from a piercing twin, a fl
   assert.equal(s.shots.length, 0);
   assert.equal(cues.at(-1).kind, 'shield');
   assert.ok(Math.abs(cues.at(-1).position.z - shield.z) > 6);
-  s.shots = [bolt(bomber.x + 25, bomber.z, bomber.alt, -3000, 0, 999)];
+  s.shots = [bolt(bomber.x + 25, bomber.z, bomber.alt, -3000, 0, 99999)];
   advanceShots(s, ground, events);
   assert.equal(bomber.shotDown, true);
   assert.ok(cues.at(-1).position.x > bomber.x);
@@ -121,19 +121,19 @@ test('an electrode pair has one warned beam with two exits: climb through, or br
     s.player.z = (left.z + right.z) / 2;
     s.tick = left.wingAttack.until - 1;
     advanceElectrode(s, left, ground, events);
-    assert.equal(s.hull, 100);
+    assert.equal(s.hull, 150);
     return { s, left, right, events };
   }
   const headOn = gate();
   headOn.s.tick++;
   advanceElectrode(headOn.s, headOn.left, ground, headOn.events);
-  assert.ok(headOn.s.hull < 100);
+  assert.ok(headOn.s.hull < 150);
   const high = gate();
   high.s.tick++;
   high.s.player.z += 3;
   high.s.player.altitude += 23;
   advanceElectrode(high.s, high.left, ground, high.events);
-  assert.equal(high.s.hull, 100);
+  assert.equal(high.s.hull, 150);
   assert.ok(high.left.counterUntil > high.s.tick);
   const split = gate();
   split.left.hp = 0;
@@ -141,7 +141,7 @@ test('an electrode pair has one warned beam with two exits: climb through, or br
   advanceElectrode(split.s, split.right, ground, split.events);
   assert.equal(split.right.wingAttack.phase, 'recover');
   assert.ok(split.right.counterUntil > split.s.tick);
-  assert.equal(split.s.hull, 100);
+  assert.equal(split.s.hull, 150);
 });
 
 test('the afterimage track stays at its actual drop points; the delayed blast and side dodge have different outcomes', () => {
@@ -164,10 +164,10 @@ test('the afterimage track stays at its actual drop points; the delayed blast an
   s.player.altitude = drop.alt;
   s.tick = wake.detonateAt - 1;
   advanceEchoWakes(s);
-  assert.equal(s.hull, 100);
+  assert.equal(s.hull, 150);
   s.tick++;
   advanceEchoWakes(s);
-  assert.ok(s.hull < 100);
+  assert.ok(s.hull < 150);
   s.tick = s.echoWakes[1].detonateAt;
   const next = s.echoWakes[1].position;
   Object.assign(s.player, { x: next.x + 35, z: next.z, altitude: next.alt });

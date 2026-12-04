@@ -121,18 +121,10 @@ function randomChoice<T>(rng: { rng: number }, pool: readonly T[]): T {
 function gearCard(run: RunProgression, id: GearId, useVariants = true): DraftCard {
   const currentLevel = gearLevel(run, id);
   const maxLevel = maximumLevel(id);
-  let variant: DraftCard['variant'] = 'normal';
-  if (useVariants && currentLevel <= maxLevel - 2) {
-    const luck = BUFFS['salvage-beacon'].levels[(run.buffLevels['salvage-beacon'] ?? 0) - 1]?.luck ?? 0;
-    const roll = random(run.draftRng);
-    const overchargedChance = DRAFT_RULES.overchargedChance + luck;
-    if (roll < overchargedChance) variant = 'overcharged';
-    else if (roll < overchargedChance + DRAFT_RULES.riskyChance && run.canTradeHull) variant = 'risky';
-  }
   const weapon = isWeaponId(id);
   const category = weapon ? currentLevel ? 'weapon-upgrade' : 'new-weapon' : 'buff';
   const pair = weapon ? EVOLUTIONS[id].buff : buffPairs[id];
-  return { id, category, currentLevel, nextLevel: currentLevel + (variant === 'normal' ? 1 : 2), maxLevel, variant,
+  return { id, category, currentLevel, nextLevel: currentLevel + 1, maxLevel, variant: 'normal',
     pairHint: useVariants && currentLevel === 0 && gearLevel(run, pair) > 0 };
 }
 

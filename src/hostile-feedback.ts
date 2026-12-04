@@ -1,6 +1,6 @@
 import './hostile-feedback.css';
 import { CockpitLineRaster, cockpitPixel, cockpitSurface } from './cockpit-pixels.ts';
-import { GrazePopup, hitDirection } from './hostile-feedback-state.ts';
+import { GrazePopup, hitDirection, hitEdge } from './hostile-feedback-state.ts';
 import type { createTranslator } from './i18n.ts';
 import type { CockpitLayout, PhoneLayout, Rect } from './layout.ts';
 import type { StageState } from './stage-types.ts';
@@ -42,6 +42,7 @@ const CRACK_VARIANTS = [
 
 const FLASH = [{ opacity: 0.94 }, { opacity: 0.53, offset: 0.32 }, { opacity: 0 }];
 const SOFT_FLASH = [{ opacity: 0.48 }, { opacity: 0 }];
+const EDGE_FLASH = [{ opacity: 0.8 }, { opacity: 0.34, offset: 0.30 }, { opacity: 0.47, offset: 0.46 }, { opacity: 0 }];
 const PIP_BLINK = [
   { filter: 'brightness(2.1) drop-shadow(0 0 3px #ff5c53)' },
   { filter: 'brightness(0.56)', offset: 0.28 },
@@ -211,8 +212,17 @@ export class HostileFeedback {
     this.canvas.hidden = true;
   }
 
-  hit(state: StageState, damage: number, fromX: number, fromZ: number, fromAlt: number, now = performance.now()): void {
+  hit(state: StageState, damage: number, fromX: number, fromZ: number, fromAlt: number,
+    now = performance.now(), screenHeading = state.player.yaw): void {
     if (damage <= 0) return;
+    const reduced = this.reduced.matches;
+    this.stopAnimations();
+    if (state.run) {
+      this.edge.dataset.direction = hitEdge(screenHeading,
+        fromX - state.player.x, fromZ - state.player.z, fromAlt - state.player.altitude);
+      this.animations.push(this.edge.animate(reduced ? SOFT_FLASH : EDGE_FLASH, 350));
+      return;
+    }
     this.damage = damage;
     this.damageDirty = true;
     this.hitAt = now;
@@ -222,8 +232,6 @@ export class HostileFeedback {
     this.crackAt[this.crackIndex] = now;
     this.crackIndex = (this.crackIndex + 1) % this.crackAt.length;
 
-    this.stopAnimations();
-    const reduced = this.reduced.matches;
     this.animations.push(this.edge.animate(reduced ? SOFT_FLASH : FLASH, 440),
       this.hull.animate(reduced ? PIP_GLOW : PIP_BLINK, 480));
     if (this.shakeScale <= 0) return;

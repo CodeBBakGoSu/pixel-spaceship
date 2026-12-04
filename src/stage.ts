@@ -25,7 +25,7 @@ import { BILL_CREDIT_BONUS, LEGACY_BOSS_SECONDS, LEGACY_END_SECONDS, PICKUP_LIMI
   SURVIVOR_START_HULL, SURVIVOR_XP_SCALE, WEAPON_FX_LIMIT } from './data/run-balance.ts';
 import { HEAT_TIERS } from './data/meta.ts';
 import { CHESTS, DRAFT_RULES } from './data/items.ts';
-import { billXpScale, createBillState, finishBillTick, noteBillKill, noteBillPickup, startBillTick } from './bills.ts';
+import { billXpScale, createBillState, finishBillTick, noteBillKill, noteBillPickup } from './bills.ts';
 import { chestDefinition, chestEvolutions, collectChest, createChestState, dropCarrierChest, offerDeferredEvolution,
   rollChestRewards } from './chests.ts';
 import { buffTuning } from './loadout.ts';
@@ -67,11 +67,11 @@ export const bossTick = (state: Pick<StageState, 'run'>): number => state.run ? 
 export const endTick = (state: Pick<StageState, 'run'>): number => state.run ? RUN_END_TICK : END_TICK;
 export const beaconTick = (state: Pick<StageState, 'run'>): number =>
   state.run ? RUN_BOSS_TICK - RUN_BEACON_LEAD_SECONDS * TICKS_PER_SECOND : BEACON_SIGNAL_SECONDS * TICKS_PER_SECOND;
-const VIEWS = ['overhead', 'chase', 'cockpit'] as const;
+const LEGACY_VIEWS = ['overhead', 'chase', 'cockpit'] as const;
 const seaLevel: Ground = () => 35;
 const SURVIVOR_SPACE_SCALE = 1.5;
 const SALVAGE_RANGE = {
-  collect: scaleTravel(8), magnet: scaleTravel(42), pullSpeed: scaleTravel(155),
+  collect: scaleTravel(8), magnet: scaleTravel(32), legacyMagnet: scaleTravel(42), pullSpeed: scaleTravel(155),
   gain: scaleTravel(45), reversalGain: scaleTravel(75), altitudeWeight: scaleTravel(20) ** 2,
 };
 
@@ -774,7 +774,7 @@ function advanceLegacyPickups(state: StageState, ground: Ground): void {
     const dx = p.x - pickup.x, dz = p.z - pickup.z;
     const range = Math.hypot(dx, dz);
     if (!pickup.collected && range > SALVAGE_RANGE.collect
-      && (pickup.pulling || range <= SALVAGE_RANGE.magnet * (magnet?.radiusScale ?? 1) * magnetScale)) {
+      && (pickup.pulling || range <= SALVAGE_RANGE.legacyMagnet * (magnet?.radiusScale ?? 1) * magnetScale)) {
       const speed = Math.min(SALVAGE_RANGE.pullSpeed, horizontalSpeed + (pickup.reversal ? SALVAGE_RANGE.reversalGain : SALVAGE_RANGE.gain));
       const pull = Math.min(range, speed * STEP) / range;
       const x = pickup.x + dx * pull, z = pickup.z + dz * pull;
@@ -945,6 +945,7 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
       const launch = input.launch;
       delete state.roll;
       delete state.rollReadyAt;
+      delete state.lastStandReadyAt;
       delete state.swarmNotice;
       // --- S7d lane ---
       delete state.rally;
@@ -985,13 +986,13 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   }
   if (state.run) {
     advancePhasePacing(state);
-    startBillTick(state);
   }
   const grace = state.tick <= state.graceUntil;
   const glimpse = state.rearGlimpse;
   if (glimpse && state.tick >= glimpse.until) state.rearGlimpse = null;
   if (input.toggleView && !grace) {
-    state.view = VIEWS[(VIEWS.indexOf(state.view) + 1) % VIEWS.length];
+    state.view = state.run ? (state.view === 'overhead' ? 'chase' : 'overhead')
+      : LEGACY_VIEWS[(LEGACY_VIEWS.indexOf(state.view) + 1) % LEGACY_VIEWS.length];
     state.wipe = WIPE_DURATION;
     state.viewTag = 1.12;
   } else {
@@ -1054,8 +1055,8 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
   advanceRearBombs(state, ground);
   advanceFlares(state, ground);
   if (controlled) {
-    acquireAndFire(state);
-    if (state.run) advanceRangedWeapons(state, ground);
+    acquireAndFire(state, events);
+    if (state.run) advanceRangedWeapons(state, ground, events);
   }
   const maneuverEnded = maneuver && maneuver.elapsed === MANEUVERS[maneuver.kind].ticks;
   if (maneuverEnded) {
@@ -1067,8 +1068,8 @@ export function stepStage(state: StageState, input: StageInput = {}, ground: Gro
     state.bodyGraceUntil = state.tick + BODY_GRACE_TICKS;
   }
   if (state.run) {
-    advanceSupportWeapons(state, ground);
-    advanceAutoOrdnance(state, !!maneuverEnded && maneuver.kind === 'j-turn');
+    advanceSupportWeapons(state, ground, events);
+    advanceAutoOrdnance(state, !!maneuverEnded && maneuver.kind === 'j-turn', events);
   }
   advanceShots(state, ground, events);
   if (state.run) {

@@ -19,6 +19,27 @@
   height: var(--playfield-h);
 }
 
+.experience.survivor-mode .hostile-hit-edge {
+  background: radial-gradient(ellipse var(--edge-width) var(--edge-height) at var(--edge-origin),
+    #d61d46a8 0%, #b819404a 48%, transparent 100%);
+  box-shadow: none;
+}
+
+.survivor-mode .hostile-hit-edge:is([data-direction="left"], [data-direction="right"]) {
+  --edge-width: 18%;
+  --edge-height: 68%;
+}
+
+.survivor-mode .hostile-hit-edge:is([data-direction="top"], [data-direction="bottom"]) {
+  --edge-width: 68%;
+  --edge-height: 22%;
+}
+
+.survivor-mode .hostile-hit-edge[data-direction="left"] { --edge-origin: 0% 50%; }
+.survivor-mode .hostile-hit-edge[data-direction="right"] { --edge-origin: 100% 50%; }
+.survivor-mode .hostile-hit-edge[data-direction="top"] { --edge-origin: 50% 0%; }
+.survivor-mode .hostile-hit-edge[data-direction="bottom"] { --edge-origin: 50% 100%; }
+
 .hostile-feedback[hidden] {
   display: none;
 }

@@ -30,7 +30,7 @@ test('an existing weapon upgrade opens its chest evolution without adding to the
   run.buffLevels['overdrive-coil'] = 1;
   const model = buildDraftCardModel(card('twin', 6, 7), run, 'en');
   assert.equal(model.levelLabel, 'Lv 6 → 7');
-  assert.equal(model.growth, '5 shots per volley · +1 pierce · Base damage 15 → 18 · Base cooldown 0.33 s → 0.30 s');
+  assert.equal(model.growth, '5 shots per volley · +1 pierce · Base damage 17.4 → 20.4 · Base cooldown 0.43 s → 0.42 s');
   assert.equal(model.categoryLabel, 'WEAPON UPGRADE');
   assert.deepEqual(model.pips, [...Array(6).fill('owned'), 'gain']);
   assert.deepEqual(model.evolution, { badge: 'EVOLVES', hint: 'Chest evolves Aurora Gatling' });
@@ -40,7 +40,7 @@ test('an existing weapon upgrade opens its chest evolution without adding to the
 test('weapon previews aggregate a two-rank pick and display concrete effects', () => {
   const run = createProgression(2);
   const twin = buildDraftCardModel(card('twin', 1, 3, { variant: 'overcharged' }), run, 'ko');
-  assert.equal(twin.growth, '한 번에 2발 · 관통 +1 · 기본 피해 5 → 9 · 기본 대기 시간 0.50초 → 0.43초');
+  assert.equal(twin.growth, '한 번에 2발 · 기본 피해 12 → 15');
   const rail = buildDraftCardModel(card('rail', 0, 2, { variant: 'overcharged' }), run, 'en');
   assert.equal(rail.levelLabel, 'Lv 2');
   assert.equal(rail.growth, '150% of base width');

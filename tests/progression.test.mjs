@@ -44,8 +44,8 @@ test('run starts with one weapon and 3+3 slots; time and rank gates unlock separ
   assert.deepEqual([run.weaponSlots, run.buffSlots], [4, 4], 'unlocked slots stay unlocked');
 });
 
-test('the opening XP curve holds through level 14 and then grows by 9 extra XP per level', () => {
-  assert.deepEqual([1, 10, 14, 15, 20, 27].map(runXpCost), [16, 38, 48, 59, 116, 196]);
+test('the opening XP curve ramps smoothly through level 10 and steepens afterward', () => {
+  assert.deepEqual([1, 10, 14, 15, 20, 27].map(runXpCost), [9, 54, 130, 149, 244, 377]);
 });
 
 test('three unique cards, at least one weapon on the first deal, and one legal pick per deal', () => {
@@ -113,7 +113,7 @@ test('full slots offer upgrades only for owned gear and flag the missing half of
   const cards = openRunDraft(run);
   assert.equal(cards.find(card => card.id === 'twin').category, 'weapon-upgrade');
   assert.equal(cards.filter(card => card.category === 'stat').length, 2);
-  const pairing = createProgression(1, { weapons: ['twin', 'pods'], buffs: ['overdrive-coil'] });
+  const pairing = createProgression(2, { weapons: ['twin', 'pods'], buffs: ['overdrive-coil'] });
   const pairCards = openRunDraft(pairing);
   assert.equal(modal(pairCards, card => card.id === 'overdrive-coil').pairHint, true);
   assert.equal(modal(pairCards, card => card.id === 'pods').pairHint, false);
@@ -135,7 +135,7 @@ test('weapon-specific buffs are offered only when their weapon is owned or can s
 
 test('banishing an unowned paired weapon removes its displayed buff and replaces it without duplicates', () => {
   for (const [weapon, buff] of [['phoenix', 'flare-bay'], ['bomb-bay', 'ordnance-rack']]) {
-    const run = createProgression(116, { weapons: [weapon], buffs: [buff], banishes: 1 });
+    const run = createProgression(5, { weapons: [weapon], buffs: [buff], banishes: 1 });
     const initial = openRunDraft(run);
     assert.ok(initial.some(card => card.id === weapon));
     assert.ok(initial.some(card => card.id === buff));
@@ -152,7 +152,7 @@ test('banishing an unowned paired weapon removes its displayed buff and replaces
 
 test('banishing an owned weapon upgrade keeps its valid paired buff in the draft', () => {
   for (const [weapon, buff] of [['phoenix', 'flare-bay'], ['bomb-bay', 'ordnance-rack']]) {
-    const run = createProgression(116, { weapons: [weapon], buffs: [buff], banishes: 1 });
+    const run = createProgression(5, { weapons: [weapon], buffs: [buff], banishes: 1 });
     run.weaponLevels[weapon] = 1;
     const initial = openRunDraft(run);
     assert.ok(initial.some(card => card.id === weapon));
@@ -188,18 +188,20 @@ test('capped stats leave the pool, and supplies fill only the gaps after legal g
   }
 });
 
-test('rarity is seeded, changes the gear upgrade, honors caps, and hides disallowed risk', () => {
+test('draft cards always offer single-rank normal upgrades and honor level caps', () => {
   const variants = new Set();
   for (let seed = 0; seed < 60; seed++) {
     const run = createProgression(seed, fullPool);
     for (const card of openRunDraft(run)) {
       variants.add(card.variant);
-      if (card.maxLevel) assert.ok(card.nextLevel <= card.maxLevel);
-      if (card.variant !== 'normal') assert.equal(card.nextLevel, card.currentLevel + 2);
+      if (card.maxLevel) {
+        assert.ok(card.nextLevel <= card.maxLevel);
+        assert.equal(card.nextLevel, card.currentLevel + 1);
+      }
     }
-    assert.ok(openRunDraft(createProgression(seed, fullPool), false).every(card => card.variant !== 'risky'));
+    assert.ok(openRunDraft(createProgression(seed, fullPool), false).every(card => card.variant === 'normal'));
   }
-  assert.deepEqual(variants, new Set(['normal', 'overcharged', 'risky']));
+  assert.deepEqual(variants, new Set(['normal']));
 });
 
 test('reroll and unlocked banish/skip consume only their own capped charges', () => {

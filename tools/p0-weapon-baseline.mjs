@@ -158,7 +158,7 @@ function buildFixtures(seed) {
   }
 
   const diagnosticAce = { id: 'ace-middle-lock-diagnostic', kind: 'ace', motion: 'relative', spawnTick: 1,
-    x: 0, zOffset: 180, alt: MID_ALTITUDE, hp: SYNTHETIC_TARGET_HP.ace };
+    x: 0, zOffset: 120, alt: MID_ALTITUDE, hp: SYNTHETIC_TARGET_HP.ace };
   for (const lockPolicy of ['ready', 'suppressed']) add({
     id: `seeker-lock-diagnostic-${lockPolicy}`, group: 'seeker-lock-diagnostic',
     pairGroup: 'seeker-lock-diagnostic', kind: 'seeker-lock-diagnostic', weapon: 'seeker',

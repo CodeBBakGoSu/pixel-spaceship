@@ -22,13 +22,13 @@ test('a new phase sortie draws from the five starter weapons and five starter bu
   assert.deepEqual(state.run.buffs, STARTER_BUFFS);
 });
 
-test('Survivors starts at 100 hull and applies rounded, minimum-one damage after defense', () => {
+test('Survivors starts at 150 hull and applies rounded, minimum-one damage after defense', () => {
   const state = start();
-  assert.deepEqual([state.hull, state.maxHull], [100, 100]);
+  assert.deepEqual([state.hull, state.maxHull], [150, 150]);
   state.run.statLevels['stat-def'] = 3;
   const impacts = [];
   hurtPlayer(state, undefined, { hit: damage => impacts.push(damage) }, 12.6);
-  assert.equal(state.hull, 90);
+  assert.equal(state.hull, 140);
   assert.deepEqual(impacts, [10]);
   state.invulnerability = 0;
   state.run.statLevels['stat-def'] = 10;
@@ -36,12 +36,25 @@ test('Survivors starts at 100 hull and applies rounded, minimum-one damage after
   state.shots.push({ kind: 'hostile', x, z: z + 6, alt: altitude, vx: 0, vz: -480, life: 1,
     damage: 8, volley: 0, nearMiss: false, lockId: null });
   advanceShots(state, ground);
-  assert.equal(state.hull, 89);
+  assert.equal(state.hull, 139);
 
   const legacy = createStage(parseStageOptions('?mode=legacy&t=0'), ground);
   assert.equal(legacy.maxHull, 8);
   hurtPlayer(legacy, undefined, undefined, 2.6);
   assert.equal(legacy.hull, 8 - 2.6);
+});
+
+test('Survivors last-stand mitigation starts at one quarter of maximum hull', () => {
+  for (const [hull, rawDamage, expectedDamage] of [[26, 12.6, 10], [25, 12.6, 7], [25, 2, 1]]) {
+    const state = start();
+    state.maxHull = 100;
+    state.hull = hull;
+    state.run.statLevels['stat-def'] = 3;
+    const impacts = [];
+    hurtPlayer(state, undefined, { hit: damage => impacts.push(damage) }, rawDamage);
+    assert.equal(state.hull, hull - expectedDamage);
+    assert.deepEqual(impacts, [expectedDamage]);
+  }
 });
 
 test('movement upgrades scale actual airspeed along the same smooth boost curve', () => {
@@ -81,14 +94,14 @@ test('ATK and ASPD combine with weapon ranks, evolutions, family bonuses and equ
   state.enemies = [makeEnemy(state, x, z + 90, 1, 'patrol', 0)];
   acquireAndFire(state);
   assert.ok(state.shots.some(shot => shot.kind === 'twin'));
-  assert.ok(state.shots.every(shot => Math.abs(shot.damage - 18 * 1.16 * 1.10 * 1.30) < 1e-9));
-  assert.equal(state.twinAt, Math.round(18 * 0.88 * 0.88 * 0.85));
+  assert.ok(state.shots.every(shot => Math.abs(shot.damage - 12 * 1.7 * 1.16 * 1.10 * 1.50) < 1e-9));
+  assert.equal(state.twinAt, Math.round(30 * 0.82 * 0.88 * 0.88 * 0.80));
 });
 
 test('Focus Lens widens the Twin capture angle without changing its altitude path', () => {
   const state = start();
   state.strafeAt = Infinity;
-  const enemy = makeEnemy(state, state.player.x + scaleTravel(55), state.player.z + scaleTravel(85), 1, 'patrol', 0);
+  const enemy = makeEnemy(state, state.player.x + scaleTravel(25), state.player.z + scaleTravel(38.5), 1, 'patrol', 0);
   enemy.alt = state.player.altitude;
   state.enemies = [enemy];
   acquireAndFire(state);
@@ -144,7 +157,7 @@ test('Max HP and the last-resort repair card restore 15 hull through the in-game
     assert.ok(state.draft.includes(id));
     stepStage(state, { pick: id }, ground);
     assert.equal(state.hull, 65);
-    assert.equal(state.maxHull, id === 'stat-hp' ? 115 : 100);
+    assert.equal(state.maxHull, id === 'stat-hp' ? 165 : 150);
   }
 });
 
@@ -164,20 +177,16 @@ test('refueling from a capped draft fills the boost meter without affecting hull
   assert.deepEqual([state.boost, state.hull, state.maxHull], [1, 90, 130]);
 });
 
-test('a risky upgrade costs 10 hull and is unavailable at that threshold', () => {
+test('run drafts deal only normal +1 cards without risky hull trades', () => {
   for (const hull of [10, 40]) {
     const state = createStage(parseStageOptions('?mode=survivors&t=0&seed=9'), ground);
     state.hull = hull;
     state.xp = runXpCost(1);
     stepStage(state, {}, ground);
-    const risky = state.run.cards.find(card => card.variant === 'risky');
-    if (hull === DRAFT_RULES.riskHull) assert.equal(risky, undefined);
-    else {
-      assert.equal(risky.id, 'twin');
-      stepStage(state, { pick: risky.id }, ground);
-      assert.equal(state.hull, 30);
-      assert.equal(state.run.weaponLevels.twin, 3);
-    }
+    assert.ok(state.run.cards.every(card => card.variant === 'normal' && card.nextLevel === card.currentLevel + 1));
+    const pick = state.run.cards.find(card => card.id === 'twin') ?? state.run.cards[0];
+    stepStage(state, { pick: pick.id }, ground);
+    assert.equal(state.hull, hull);
   }
 });
 
@@ -185,8 +194,8 @@ test('Magnet Core expands planar pickup reach across altitude offsets', () => {
   const without = start(), withMagnet = start();
   for (const state of [without, withMagnet]) {
     state.pickups.push(
-      { id: 105, x: state.player.x, z: state.player.z + scaleTravel(52), alt: state.player.altitude, xp: 4, born: 0 },
-      { id: 106, x: state.player.x, z: state.player.z + scaleTravel(52),
+      { id: 105, x: state.player.x, z: state.player.z + scaleTravel(38), alt: state.player.altitude, xp: 4, born: 0 },
+      { id: 106, x: state.player.x, z: state.player.z + scaleTravel(38),
         alt: state.player.altitude + HIT_WINDOW + 1, xp: 4, born: 0 },
     );
   }
@@ -210,9 +219,10 @@ test('Salvage Beacon carries sub-unit XP across pickups and boosts run credits',
   }
   stepStage(state, {}, ground);
   assert.equal(state.salvage, 10);
-  assert.equal(state.xp, 14);
+  // 1.3 beacon x 2 Survivors scale = 2.6 XP each; flooring without the carry would give 20.
+  assert.equal(state.xp, 26);
   assert.ok(Math.abs(state.run.credits - 13) < 1e-9);
-  assert.ok(Math.abs(state.xpRemainder - 0.95) < 1e-9);
+  assert.ok(state.xpRemainder < 1e-6);
 });
 
 test('Overdrive Coil extends a reversal and Capacitor shortens the forward firing cadence', () => {
@@ -286,15 +296,16 @@ test('Ordnance Rack shortens the Bomb Bay cooldown and expands its blast', () =>
   const bomb = state.rearBombs[0];
   bomb.alt = 75;
   const trigger = makeEnemy(state, bomb.x, bomb.z, 0, 'patrol', 0);
-  const edge = makeEnemy(state, bomb.x + scaleTravel(42), bomb.z, 0, 'patrol', 0);
+  const edge = makeEnemy(state, bomb.x + scaleTravel(28.5), bomb.z, 0, 'patrol', 0);
+  trigger.hp = edge.hp = 10;
   state.enemies = [trigger, edge];
   advanceRearBombs(state, ground);
   assert.equal(edge.hp, 0);
-  assert.ok(state.effects.find(effect => effect.kind === 'bomb-blast').radius > scaleTravel(42));
+  assert.ok(state.effects.find(effect => effect.kind === 'bomb-blast').radius > scaleTravel(28.5));
 });
 
 test('Twin Cannon grows at every rank and the final fan hits flank contacts', () => {
-  for (const [i, barrels] of [1, 2, 2, 3, 3, 4, 5].entries()) {
+  for (const [i, barrels] of [1, 1, 2, 2, 3, 4, 5].entries()) {
     const state = start();
     const { x, z } = state.player;
     state.run.weaponLevels = { twin: i + 1 };
@@ -309,7 +320,7 @@ test('Twin Cannon grows at every rank and the final fan hits flank contacts', ()
     assert.equal(state.twinAt, weaponCooldown(state, 'twin', WEAPONS.twin.tuning.cooldownTicks));
     assert.ok(state.shots.every(shot => shot.kind === 'twin' && shot.damage === weaponDamage(state, 'twin', WEAPONS.twin.tuning.damage)
       && (shot.tracerScale ?? 1) === (i < 4 ? 1 : 1.3)
-      && (shot.pierce?.remaining ?? 1) === (i < 2 ? 1 : i < 6 ? 2 : 3)));
+      && (shot.pierce?.remaining ?? 1) === (i < 3 ? 1 : i < 6 ? 2 : 3)));
     for (let tick = 0; tick < 15; tick++) advanceShots(state, ground);
     assert.ok(center.hp < 12);
     assert.equal(left.hp < 12, i >= 5);
@@ -321,7 +332,7 @@ test('Wing Pods add rear bolts starting at level four and track contacts across 
   const state = start();
   const { x, z } = state.player;
   state.run.weaponLevels = { pods: 4 };
-  const target = makeEnemy(state, x - scaleTravel(22), z - scaleTravel(66), 2, 'patrol', 0);
+  const target = makeEnemy(state, x - scaleTravel(15), z - scaleTravel(45), 2, 'patrol', 0);
   target.alt = state.player.altitude + 35;
   target.hp = 12;
   state.enemies = [target];
@@ -358,7 +369,7 @@ test('orbit drones damage same-altitude contacts, block enemy bolts, and shoot a
   const state = start();
   state.run.weaponLevels.drones = 5;
   const { x, z } = state.player;
-  const contact = makeEnemy(state, x, z + scaleTravel(22.5), 1, 'interceptor', 0);
+  const contact = makeEnemy(state, x, z + scaleTravel(18), 1, 'interceptor', 0);
   const initialHp = contact.hp;
   state.enemies = [contact];
   advanceSupportWeapons(state);
@@ -407,6 +418,7 @@ test('Bomb Bay double-drops at level three and detonates within its bounded 3D p
   const [bomb] = state.rearBombs;
   const low = makeEnemy(state, bomb.x, bomb.z, 1, 'interceptor', 0);
   low.alt = 125;
+  low.hp = 10;
   const high = makeEnemy(state, bomb.x + scaleTravel(200), bomb.z, 2, 'interceptor', 0);
   const initialHp = high.hp;
   state.enemies = [low, high];

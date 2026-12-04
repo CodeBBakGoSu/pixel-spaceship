@@ -135,14 +135,8 @@ const forcedLossTick = forcedLossSeconds >= 0 && Number.isFinite(forcedLossSecon
   ? Math.round(forcedLossSeconds * TICKS_PER_SECOND) : null;
 let forceUsed = false;
 let forcedRestore: WEBGL_lose_context | null = null;
-const audio = new CombatAudio(query.get('audioDebug') === '1');
 const effectsEnabled = query.get('fx') !== '0';
 root.classList.toggle('effects-off', !effectsEnabled);
-const chestDisplay = createChestDisplay(chestCard, action => { pendingChest = action; }, {
-  enabled: effectsEnabled,
-  play: (cue, maxDelayMs) => audio.playCache(cue, maxDelayMs),
-  stop: () => audio.stopCache(),
-});
 const demoBullets = query.get('fixture') === 'bullets';
 const flightFixture = isFlightFixture(query.get('fixture'));
 const worldFixture = query.get('fixture') === 'world';
@@ -177,6 +171,12 @@ let profile = persistent ? readPilot() : normalizeProfile(null);
 options.profile = profile;
 const state = seekStage(options, ground);
 if (p1Fixture) primeP1Fixture(state, query);
+const audio = new CombatAudio(query.get('audioDebug') === '1', !!state.run);
+const chestDisplay = createChestDisplay(chestCard, action => { pendingChest = action; }, {
+  enabled: effectsEnabled,
+  play: (cue, maxDelayMs) => audio.playCache(cue, maxDelayMs),
+  stop: () => audio.stopCache(),
+});
 const damageFeedback = new DamageFeedback();
 const impactBatch = new ImpactBatch();
 const damageCanvas = $<HTMLCanvasElement>('#damage-feedback');
@@ -199,7 +199,7 @@ damageOption.addEventListener('change', () => {
 });
 observeDamage(state, (id, damage, critical, target, weapon) => {
   if (effectsEnabled) {
-    if (!state.run) impactBatch.hit(frameNow, damage, critical);
+    impactBatch.hit(frameNow, damage, critical);
     if (weapon) scene?.recordWeaponHit(weapon, target, state.tick,
       { x: state.player.x, z: state.player.z, alt: state.player.altitude });
   }
@@ -290,6 +290,8 @@ const reversalFlash = $('#reversal-flash');
 let hitstopUntil = -Infinity;
 const HIT_FREEZE_MS = 30;
 let visualFreezeUntil = -Infinity, frameNow = 0, cueTime = 0, primingBullets = false;
+let majorFreezeUntil = -Infinity;
+const pendingDefeatBursts: ((tick: number) => void)[] = [];
 let parryNoticeUntil = 0;
 const projectedShip = { x: 0, y: 0, depth: 0 };
 const feedbackTarget = { x: 0, z: 0, alt: 0 };
@@ -299,11 +301,27 @@ const aceVisualEvents: CombatEvents = { aceTellFired(tell) {
   audio.finishAceLockFire();
   aceFireCue = tell;
 } };
+
+function holdDefeatFrame(duration: 50 | 100, release: (tick: number) => void): void {
+  pendingDefeatBursts.push(release);
+  const until = frameNow + duration;
+  if (until <= majorFreezeUntil) return;
+  majorFreezeUntil = until;
+  scene?.punchImpact(duration);
+  audio.duckMusic(duration === 50 ? 0.45 : 0.25, duration === 50 ? 0.18 : 0.30);
+}
+
+function defeatBurstsReady(now: number): boolean {
+  return pendingDefeatBursts.length > 0 && now >= majorFreezeUntil
+    && !document.hidden && !interrupted && sortieVfxMode(state, !!guide || !!rosterSheet) !== null;
+}
+
 const combatEvents: CombatEvents | undefined = effectsEnabled ? {
   wingCue(cue) {
     scene?.wingCombatCue(cue);
     audio.wing?.cue(cue, state, flightScreenHeading());
   },
+  weaponFired(id, evolved) { audio.playWeapon(id, evolved); },
   muzzle(shot, shape, x, z, alt) {
     const age = primingBullets ? query.has('shape') ? 3 : 10 : 0;
     scene?.hostileMuzzle(shot, shape, x, z, alt, state.tick - age);
@@ -318,9 +336,10 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
   hit(damage, x, z, alt) {
     if (!primingBullets) visualFreezeUntil = frameNow + HIT_FREEZE_MS;
     scene?.shock('hit', state.tick);
-    feedback.hit(state, damage, x, z, alt, frameNow);
+    feedback.hit(state, damage, x, z, alt, frameNow, flightScreenHeading());
     audio.play('hit');
-    if (state.view === 'cockpit') audio.play('warning');
+    if (state.run && !primingBullets) audio.muffleHit();
+    if (!state.run && state.view === 'cockpit') audio.play('warning');
   },
   roll() { audio.play('roll'); },
   parry(shot, x, z, alt) {
@@ -332,7 +351,7 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
   },
   // --- S7e lane ---
   tell(kind, x, z) {
-    if (kind === 'ace-down') audio.play('explosion');
+    if (kind === 'ace-down' && !state.run) audio.play('explosion');
     if (state.run) return; // The survivor HUD selects one positional warning per formation.
     const aceTell = state.boss?.tell;
     const aceAttack = (kind === 'gun' || kind === 'missile') && aceTell?.kind === kind
@@ -349,14 +368,30 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
     }
     if (id !== undefined && position && tick !== undefined) {
       const heavy = !!armored || kind === 'bomber' || elite;
-      if (state.run) audio.wing?.defeat(id, position, tick, formationId, heavy, state, flightScreenHeading());
-      scene?.recordEnemyDefeat({ id, tick, position, formationId, armored: heavy, kind, yaw });
+      const miniboss = !!state.run && id === state.sortieBoss?.actorId;
+      const eliteSquad = state.run && state.enemies.find(enemy => enemy.id === id)?.eliteSquad;
+      const release = (at: number) => {
+        if (state.run) audio.wing?.defeat(id, position, at, formationId, heavy, state, flightScreenHeading());
+        scene?.recordEnemyDefeat({ id, tick: at, position, formationId, armored: heavy, kind, yaw }, miniboss);
+      };
+      if (state.run && !primingBullets && (miniboss || kind === 'bomber' || elite || eliteSquad)) {
+        holdDefeatFrame(miniboss ? 100 : 50, release);
+      } else release(tick);
     }
   },
   pickupDropped(event) { scene?.recordPickupVfx({ ...event, type: 'pickupDropped' }); },
   pickupContacted(event) { scene?.recordPickupVfx({ ...event, type: 'pickupContacted' }); },
-  pickupCollected(event) { scene?.recordPickupVfx({ ...event, type: 'pickupCollected' }); },
-  aceDefeated(event) { scene?.recordBossDefeat(event); },
+  pickupCollected(event) {
+    scene?.recordPickupVfx({ ...event, type: 'pickupCollected' });
+    if (state.run && event.kind === 'salvage') audio.playPickupXp();
+  },
+  aceDefeated(event) {
+    if (state.run && !primingBullets) holdDefeatFrame(100, tick => {
+      audio.play('explosion');
+      scene?.recordBossDefeat({ ...event, tick }, true);
+    });
+    else scene?.recordBossDefeat(event);
+  },
   aceArrival() { audio.play('ace_alert'); },
 } : undefined;
 let helpTimer = 0, lastHelp = '';
@@ -458,6 +493,11 @@ function applyLanguage(): void {
     if (el.dataset.label) el.setAttribute('aria-label', t(el.dataset.label as MessageKey));
     if (el.dataset.tooltip) el.title = t(el.dataset.tooltip as MessageKey);
   });
+  if (state.run) {
+    setText('[data-i18n="guide.keysView"]', t('guide.survivorKeysView'));
+    setText('[data-i18n="guide.touchView"]', t('guide.survivorTouchView'));
+    setText('[data-i18n="guide.skim"]', t('guide.survivorSkim'));
+  }
   updateAegisVolumeLabels();
   setText('#guide-boss-copy', state.run ? `${t('guide.sortieTiming', sortieTiming)} ${t('guide.bossHint')}` : t('guide.bossHint'));
   for (const button of languageButtons) button.setAttribute('aria-pressed', String(button.dataset.lang === language));
@@ -553,18 +593,13 @@ function layoutFlight(): void {
   if (phone) {
     for (const key of ['playfield', 'controls', 'pause', 'stick', 'loop', 'roll', 'boost', 'view'] as const) setRect(key, phone[key]);
   }
-  const combat = hud.survivor?.combat;
   if (hud.survivor) {
     setRect('survivor-xp', hud.survivor.xp);
-    setRect('survivor-status', hud.survivor.status);
-    setRect('survivor-combat', hud.survivor.combat);
+    setRect('survivor-panel', hud.survivor.panel);
     setRect('bill', hud.survivor.bill);
-    const flightBottom = Math.min(hud.survivor.combat.y, phone?.controls.y ?? innerHeight);
-    root.style.setProperty('--survivor-flight-bottom', `${flightBottom}px`);
   }
-  const bottomReserve = combat ? innerHeight - safe.bottom - combat.y + 4 : 0;
   cockpit = state.view === 'cockpit'
-    ? phone?.cockpit ?? cockpitLayout(innerWidth, innerHeight, safe, hud.objective, undefined, bottomReserve) : null;
+    ? phone?.cockpit ?? cockpitLayout(innerWidth, innerHeight, safe, hud.objective) : null;
   if (cockpit) {
     setRect('cockpit-message', cockpit.message);
     if (cockpit.help) setRect('cockpit-help', cockpit.help);
@@ -600,7 +635,7 @@ function aegisOutlineObscured(): boolean {
   const viewport = { width: innerWidth, height: innerHeight };
   const controls = touchControlOcclusionRect(phone, viewport);
   const obstacles: Rect[] = [phone.hud, phone.boss, phone.radio, phone.objective, phone.radar, phone.alt, controls];
-  if (phone.survivor) obstacles.push(phone.survivor.xp, phone.survivor.status, phone.survivor.combat);
+  if (phone.survivor) obstacles.push(phone.survivor.xp, phone.survivor.panel);
   if (phone.dashboard) obstacles.push(phone.dashboard);
   const aircraft = scene.projectAirframe(state, 'player');
   if (aircraft && Number.isFinite(aircraft.radius)) {
@@ -714,7 +749,7 @@ function updateHud(readout: RadarReadout): void {
       && state.phase === 'playing' && !state.paused && aegisOutlineObscured()),
   });
   const notice = state.run ? null : state.phaseNotice, swarm = state.swarmNotice, banner = $('#phase-banner');
-  const showSwarm = shouldShowSwarmNotice(!!state.run, swarm?.kind);
+  const showSwarm = !state.run && shouldShowSwarmNotice(false, swarm?.kind);
   banner.hidden = (!notice && !showSwarm) || state.phase !== 'playing' || state.paused;
   if (swarm && showSwarm && !banner.hidden) {
     setText('#phase-banner', 'band' in swarm ? t(`phase.${swarm.kind}`, { alt: BANDS[swarm.band] }) : t(`phase.${swarm.kind}`));
@@ -836,7 +871,9 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
   const mine = !top && state.enemyMines.some(mine => Math.hypot(p.x - mine.x, p.z - mine.z) < 46);
   let message: MessageKey | null = null;
   let threat = '';
+  // Survivors keeps only the operating-area notice; threats read from tells in the world.
   if (state.boundaryWarning) message = 'hud.boundary';
+  else if (state.run) message = null;
   else if (warnings.terrain === 'pullUp') message = 'cockpit.pullUp';
   else if (rosterWarning) message = rosterWarning;
   else if (miss?.kind === 'miss') message = top ? 'hud.checkAlt' : miss.delta > 0 ? 'hud.shotLow' : 'hud.shotHigh';
@@ -854,7 +891,7 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
   touchThreatCue.hidden = true;
   const threatCue = touchThreatCuePlacement({ aegis: aegisCueSlot, threat: touchThreatCueSlot, solo: soloThreatCueSlot },
     !aegisVolumeCue.hidden);
-  if (!wingFocus && touch && phone && scene && threatCue.slot
+  if (!state.run && !wingFocus && touch && phone && scene && threatCue.slot
     && state.phase === 'playing' && !state.paused) {
     const diveTargets = state.enemies
       .filter(enemy => Math.hypot(p.x - enemy.x, p.z - enemy.z) < 125)
@@ -892,7 +929,7 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
     const mark = relativeMark(delta, false);
     const point = mark !== '=' && canCueAltitude(p, contact.alt) && scene?.project(contact);
     const fieldTop = hud.objective.y + hud.objective.height + 5;
-    const fieldBottom = hud.survivor?.combat.y ?? innerHeight + hud.objective.height - 40;
+    const fieldBottom = state.run ? innerHeight - safe.bottom : innerHeight + hud.objective.height - 40;
     const field = phone?.playfield ?? { x: 15, y: fieldTop, width: innerWidth - 30, height: fieldBottom - fieldTop };
     const cueWidth = 90;
     if (point && point.x >= field.x + cueWidth / 2 && point.x + cueWidth / 2 <= field.x + field.width
@@ -903,7 +940,7 @@ function describeFlight(readout: RadarReadout, clearance: number): void {
       setText('#scene-cue', t(mark === '^' ? 'hud.climbCue' : 'hud.diveCue'));
     }
   }
-  if (state.view !== 'overhead' && state.altitudeHint && !message && (state.view === 'cockpit' || cue.hidden)) {
+  if (!state.run && state.view !== 'overhead' && state.altitudeHint && !message && (state.view === 'cockpit' || cue.hidden)) {
     flightMessage.hidden = false;
     tag.hidden = true;
     setText('#flight-message', t(state.altitudeHint.delta > 0 ? 'hud.climbCue' : 'hud.diveCue'));
@@ -1212,6 +1249,7 @@ function updateAceLockAndRebaseFlightClock(active: boolean): void {
 function syncAudioPause(): void {
   if (document.hidden || !graphics.canAdvance) impactBatch.clear();
   audio.setSuspended(!graphics.canAdvance || (touch && (document.hidden || interrupted)));
+  if (state.run && (document.hidden || interrupted || !graphics.canAdvance)) audio.updateSurvivorAudio(state, false);
   updateAceLockAndRebaseFlightClock(false);
 }
 
@@ -1413,10 +1451,11 @@ function advance(tickTime: number): void {
   const before = state.tick, yaw = state.player.yaw;
   const settlementBefore = state.pendingFinish?.settlementTick;
   const priorSummary = state.summary;
+  const priorAceId = state.boss?.id, priorAcePhase = state.boss?.phase;
   const wasFlying = maneuverAllowsControl(state.maneuver);
   const previousPhase = state.phase, previouslyPaused = state.paused, previousDraft = state.draft, previousReveal = state.chestReveal;
   const previousCards = previousPhase === 'draft' ? state.run?.cards : undefined;
-  const previousPicks = state.picks.length;
+  const previousPicks = state.picks.length, previousLevel = state.level;
   const launching = pendingStart;
   // --- S7d lane ---
   const launch = launching ? launchSettings() : undefined;
@@ -1447,6 +1486,14 @@ function advance(tickTime: number): void {
     chestPick: pendingChest ?? control.chestPick,
     ...pendingDraft,
   }, ground, undefined, combatEvents ?? aceVisualEvents);
+  const ace = state.boss;
+  if (state.run && effectsEnabled && ace && ace.id === priorAceId && ace.phase !== priorAcePhase && ace.hp > 0) {
+    const { id, phase, x, z, alt } = ace;
+    holdDefeatFrame(100, tick => {
+      audio.play('explosion', 0.80);
+      scene?.recordBossPhaseImpact({ id, tick, phase, position: { x, z, alt } });
+    });
+  }
   if (settlementBefore !== state.pendingFinish?.settlementTick) dirty = true;
   if (bulletFixture?.stress) bulletFixture.fillStress(combatEvents);
   pendingStart = pendingPause = false;
@@ -1463,12 +1510,15 @@ function advance(tickTime: number): void {
   }
   if (launching && state.phase === 'playing' && previousPhase !== 'playing') {
     impactBatch.clear();
+    audio.stopWeapons();
     audio.wing?.reset();
     if (checkpointData) writeCheckpointData(null);
     gearNotice = null;
     feedback.reset();
     parryNoticeUntil = 0;
     visualFreezeUntil = -Infinity;
+    majorFreezeUntil = -Infinity;
+    pendingDefeatBursts.length = 0;
   }
   if (state.tick < before) motion = { speed: 0, climb: 0, turn: 0 };
   if (state.tick > before) {
@@ -1482,6 +1532,10 @@ function advance(tickTime: number): void {
       climb: ease(motion.climb, state.climbRate),
       turn: !wasFlying || !maneuverAllowsControl(state.maneuver) || Math.abs(headingDelta) > Math.PI * 0.9 ? 0 : ease(motion.turn, headingDelta / STEP),
     };
+  }
+  if (state.run && effectsEnabled) {
+    if (state.phase === 'draft' && (previousPhase !== 'draft' || state.level > previousLevel)) audio.play('level_up');
+    if (previousPhase === 'draft' && state.picks.length > previousPicks) audio.play('ui_pick');
   }
   if (previousCards && state.picks.length > previousPicks) {
     const card = previousCards.find(choice => choice.id === state.picks[previousPicks]);
@@ -1500,7 +1554,10 @@ function advance(tickTime: number): void {
     }
   }
   if (state.phase !== previousPhase || state.paused !== previouslyPaused || state.draft !== previousDraft || state.chestReveal !== previousReveal) {
-    if (state.phase !== 'playing' || state.paused) impactBatch.clear();
+    if (state.phase !== 'playing' || state.paused) {
+      impactBatch.clear();
+      audio.stopWeapons();
+    }
     dirty = true;
     // Open the modal synchronously, even when a slow frame processes several ticks.
     // It clears any pending flight action that arrived with the level-up.
@@ -1520,13 +1577,14 @@ function updateWingDisplay(yaw: number): void {
   const top = hud.objective.y + hud.objective.height + 5;
   const field = cockpit?.aiming ?? phone?.playfield ?? {
     x: safe.left + 8, y: top, width: innerWidth - safe.left - safe.right - 16,
-    height: (hud.survivor?.combat.y ?? innerHeight) - top - 5,
+    height: innerHeight - top - 5,
   };
   const obstacles = [hud.radar, hud.alt];
   if (hud.survivor) obstacles.push(hud.survivor.bill);
   const mirror = scene?.cockpitMirror ?? scene?.rearView;
   if (mirror) obstacles.push(mirror);
-  wingDisplay.draw(wingFocus, state, yaw, projectedWing, field, obstacles, t);
+  // Survivors reads attacks from world tells only: no direction chips or callout text.
+  wingDisplay.draw(state.run ? null : wingFocus, state, yaw, projectedWing, field, obstacles, t);
 }
 
 function updateRearBombMarker(): void {
@@ -1545,7 +1603,7 @@ function updateRearDangerCue(readout: RadarReadout, reversalReady: boolean): voi
   if (!running || state.view !== 'cockpit') mirrorThreat.clear();
   const threat = running && state.view === 'cockpit' ? mirrorThreat.update(state) : null;
   const neutral = !state.run && state.view === 'chase' && readout.rearMarks.length > 0;
-  rearDangerCue.hidden = !running || (!!state.run && (!!wingFocus || (!danger && !pursuit))) || (!danger && !pursuit && !neutral && !threat);
+  rearDangerCue.hidden = !running || !!state.run || (!danger && !pursuit && !neutral && !threat);
   if (rearDangerCue.hidden) return;
 
   const mirror = scene?.cockpitMirror;
@@ -1611,7 +1669,11 @@ function updateRearViewCue(readout: RadarReadout): void {
 function render(now: number): boolean {
   if (layoutView !== state.view) layoutFlight();
   // The impact holds the scene and projected canopy instruments. The flight clock keeps ticking.
-  const redrawFlight = graphics.recovering || now >= visualFreezeUntil || dirty || lastRenderCadenceTick < 0;
+  const held = now < majorFreezeUntil;
+  if (defeatBurstsReady(now)) {
+    for (const release of pendingDefeatBursts.splice(0)) release(state.tick);
+  }
+  const redrawFlight = graphics.recovering || !held && (now >= visualFreezeUntil || dirty || lastRenderCadenceTick < 0);
   const yaw = maneuverViewYaw(state);
   const readout = buildRadar(state, yaw);
   rearDanger = readout.rearDanger;
@@ -1623,7 +1685,7 @@ function render(now: number): boolean {
   const audioActive = graphics.canAdvance && effectsEnabled && !document.hidden && !guide && state.phase === 'playing' && !state.paused;
   wingFocus = scene && !guide && !rosterSheet ? selectWingFocus(state, wingFocus?.group) : null;
   const screenHeading = flightScreenHeading();
-  audio.updateWingFocus(state, audioActive ? wingFocus : null, screenHeading);
+  audio.updateWingFocus(state, audioActive && !state.run ? wingFocus : null, screenHeading);
   updateWingDisplay(screenHeading);
   if (scene) audio.updateFlight(state, scene.speedFeel.boost, scene.speedFeel.clearance, scene.cloudPass, audioActive);
   updateAceLockAndRebaseFlightClock(audioActive);
@@ -1639,7 +1701,7 @@ function render(now: number): boolean {
   const lookahead = Math.max(27, state.speed * 0.68);
   const clearance = p.altitude - Math.max(ground(p.x, p.z), ground(p.x + Math.sin(p.yaw) * lookahead, p.z + Math.cos(p.yaw) * lookahead));
   let cautions = 0;
-  if (audioActive) {
+  if (audioActive && !state.run) {
     if (rearDanger && !wingFocus) cautions |= 1;
     if (hudHullTone(state) !== 'normal') cautions |= 2;
     if (cockpit) {
@@ -1818,6 +1880,7 @@ function animate(now: number): void {
   }
   updateAceLockAndRebaseFlightClock(graphics.canAdvance && effectsEnabled && !document.hidden && !guide
     && state.phase === 'playing' && !state.paused);
+  if (state.run) audio.updateSurvivorAudio(state, graphics.canAdvance && effectsEnabled && !document.hidden && !interrupted);
   if (graphics.recovering) {
     requestAnimationFrame(animate);
     return;
@@ -1829,7 +1892,8 @@ function animate(now: number): void {
     dirty = true;
   }
   const renderTick = stageRenderTick(state);
-  if (dirty || scene?.terrainPending || renderTick !== lastRenderCadenceTick || state.phase !== lastRenderPhase) {
+  if (dirty || scene?.terrainPending || renderTick !== lastRenderCadenceTick || state.phase !== lastRenderPhase
+    || defeatBurstsReady(now)) {
     if (render(now)) {
       lastRenderCadenceTick = renderTick;
       lastRenderPhase = state.phase;
@@ -1882,6 +1946,7 @@ async function start(): Promise<void> {
   }
   resize();
   applyLanguage();
+  if (state.run && effectsEnabled) scene?.prewarm(() => state.phase === 'title');
   previousTime = performance.now();
   // --- S7f lane ---
   if (flightFixture || fidelityFixture || rosterSheet) {

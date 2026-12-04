@@ -2,6 +2,7 @@ import type { Ace, Effect, Enemy, Flare, Ground, KillCredit, Point, Position, Re
   StageState } from './stage-types.ts';
 import { ACE } from './data/ace.ts';
 import { HANGAR } from './data/meta.ts';
+import { phaseAt } from './data/phases.ts';
 import { aceAreaContact, aceVentPosition, openWingCounter, VENT_RADIUS } from './wing-combat.ts';
 import { wingCue } from './hostile-events.ts';
 import { reportDamage } from './combat-feedback.ts';
@@ -14,11 +15,11 @@ import { FLAK_RADIUS, HOSTILE_BOLT_LIFE, HOSTILE_GRAZE_RADIUS, HOSTILE_HIT_RADIU
   MINE_RADIUS, SURVIVOR_BOLT_SPEED_SCALE, type HostileSourceKind } from './data/hostile-fire.ts';
 import { ROLLS, ROLL_PARRY_XP } from './data/roll.ts';
 import { HOSTILE_SHOT_LIMIT, PLAYER_PROJECTILES, PLAYER_SHOT_LIMIT, REAR_ORDNANCE,
-  WEAPON_PROJECTILE_LIMITS } from './data/run-balance.ts';
+  SURVIVOR_BOLT_DAMAGE, SURVIVOR_COLLISION_DAMAGE, SURVIVOR_GRIT, SURVIVOR_PHASE_TEMPO, WEAPON_PROJECTILE_LIMITS } from './data/run-balance.ts';
 import { SURVIVOR_ENEMY_STATS, survivorPhaseDamage } from './enemy-kinds.ts';
 import { TWIN_VOLLEYS, WEAPONS, type WeaponId } from './data/items.ts';
 import { interceptSeconds, playerFlightVelocity } from './hostile-aim.ts';
-import type { CombatEvents } from './hostile-events.ts';
+import { emitWeaponFire, type CombatEvents } from './hostile-events.ts';
 import { advanceEchoDeadlines, buffTuning, criticalDamage, familyBonus, hitWindow, targetCaptureAngleScale, weaponCooldown, weaponDamage } from './loadout.ts';
 import { nearestBand } from './maneuvers.ts';
 import { runStats } from './progression.ts';
@@ -57,7 +58,15 @@ const LOCK_TICKS = 21;
 const HIT_RADIUS = 6;
 export const TWIN_CONE = Math.PI / 6;
 const TWIN_MUZZLE = 6;
-const LOCK_RANGE = WEAPONS.twin.tuning.range;
+const LEGACY_TWIN_RANGE = scaleTravel(175);
+const LEGACY_POD_RANGE = scaleTravel(62);
+// The Ace duel keeps its long head-on lock; the swarm bubble uses the compressed twin range.
+export const ACE_LOCK_RANGE = scaleTravel(175);
+const TWIN_LIFE = { survivors: 0.3, legacy: 0.68 } as const;
+const twinRangeFor = (state: StageState): number => state.run ? WEAPONS.twin.tuning.range : LEGACY_TWIN_RANGE;
+// Survivors bolts expire just past the compressed range, but still reach a farther aimed target such as the Ace.
+const twinLife = (state: StageState, targetDistance: number): number => !state.run ? TWIN_LIFE.legacy
+  : clamp((targetDistance + HIT_RADIUS) / BOLT_SPEED, TWIN_LIFE.survivors, TWIN_LIFE.legacy);
 const REVERSAL_WINDOW = 120;
 const REVERSAL_CADENCE = 4;
 const REVERSAL_SPEED = PLAYER_PROJECTILES.reversalSpeed;
@@ -69,8 +78,10 @@ const REVERSAL_CONFIRM = 60;
 const STRAFE_CADENCE = 33;
 const STRAFE_SPEED = PLAYER_PROJECTILES.strafeSpeed;
 const STRAFE_CONE = 38 * Math.PI / 180;
-const STRAFE_MIN_RANGE = PLAYER_PROJECTILES.strafeMinRange;
-const STRAFE_RANGE = PLAYER_PROJECTILES.strafeRange;
+const LEGACY_STRAFE_MIN_RANGE = scaleTravel(28);
+const LEGACY_STRAFE_RANGE = scaleTravel(135);
+const strafeMinRangeFor = (state: StageState): number => state.run ? PLAYER_PROJECTILES.strafeMinRange : LEGACY_STRAFE_MIN_RANGE;
+const strafeRangeFor = (state: StageState): number => state.run ? PLAYER_PROJECTILES.strafeRange : LEGACY_STRAFE_RANGE;
 const STRAFE_BAND_WINDOW = 12;
 const grazedShots = new WeakSet<Shot>();
 
@@ -100,16 +111,23 @@ export function hurtPlayer(state: StageState, source?: Position, events?: Combat
   rawDamage = state.run ? 12 : 2, shot?: Shot): void {
   if (state.invulnerability > 0 || !state.hull) return;
   const p = state.player;
-  const hit = state.run ? Math.max(1, Math.round(rawDamage - runStats(state.run).def)) : rawDamage;
+  const damageScale = state.hull <= state.maxHull * SURVIVOR_GRIT.hullRatio ? SURVIVOR_GRIT.damageScale : 1;
+  const hit = state.run ? Math.max(1, Math.round((rawDamage - runStats(state.run).def) * damageScale)) : rawDamage;
   const damage = Math.min(state.hull, hit);
   state.hull -= damage;
-  if (!state.hull && state.run && state.hangar.ejector && !state.ejectorUsed) {
-    state.ejectorUsed = true;
-    state.hull = Math.ceil(state.maxHull * HANGAR.ejector.perLevel);
+  state.invulnerability = HOSTILE_IFRAME_TICKS * STEP;
+  if (!state.hull && state.run) {
+    if (state.hangar.ejector && !state.ejectorUsed) {
+      state.ejectorUsed = true;
+      state.hull = Math.ceil(state.maxHull * HANGAR.ejector.perLevel);
+    } else if (state.tick >= (state.lastStandReadyAt ?? 0)) {
+      state.hull = 1;
+      state.lastStandReadyAt = state.tick + SURVIVOR_GRIT.cooldownSeconds * TICKS_PER_SECOND;
+      state.invulnerability = SURVIVOR_GRIT.invulnerabilitySeconds;
+    }
   }
   state.hitsTaken++;
   state.lastHitTick = state.tick;
-  state.invulnerability = HOSTILE_IFRAME_TICKS * STEP;
   state.effects.push({ kind: 'hit', x: p.x, z: p.z, alt: p.altitude, life: 0.36 });
   events?.hit?.(damage, source?.x ?? p.x, source?.z ?? p.z, source?.alt ?? p.altitude, shot);
 }
@@ -192,7 +210,8 @@ export function fireHostile(state: StageState, source: Position & { kind?: Hosti
   // Spotters already commit their aim when they start the warning. Skimmers keep their low firing plane.
   const predictive = !!state.run && source.kind !== 'spotter';
   const aimedIn3d = predictive && source.kind !== 'skimmer';
-  const boltSpeed = predictive ? speed * SURVIVOR_BOLT_SPEED_SCALE : speed;
+  const tempo = state.run ? SURVIVOR_PHASE_TEMPO[phaseAt(state.tick / TICKS_PER_SECOND).id].boltSpeed : 1;
+  const boltSpeed = predictive ? speed * SURVIVOR_BOLT_SPEED_SCALE * tempo : speed;
   let dx = (aim?.x ?? p.x) - source.x, dz = (aim?.z ?? p.z) - source.z;
   let dy = aimedIn3d ? (aim?.alt ?? p.altitude) - source.alt : 0;
   if (!aim && (predictive || source.kind === 'hound' || source.kind === 'harrier')) {
@@ -210,7 +229,7 @@ export function fireHostile(state: StageState, source: Position & { kind?: Hosti
   const speedPerMeter = dy ? boltSpeed / Math.hypot(planar, dy) : 0;
   const horizontalSpeed = dy ? planar * speedPerMeter : boltSpeed;
   const rawDamage = state.run ? source.survivorShotDamage
-    ?? survivorPhaseDamage(SURVIVOR_ENEMY_STATS[source.kind ?? 'patrol'].shot, state.tick) : 2;
+    ?? Math.min(SURVIVOR_BOLT_DAMAGE, survivorPhaseDamage(SURVIVOR_ENEMY_STATS[source.kind ?? 'patrol'].shot, state.tick)) : 2;
   const shot: Shot = {
     x: source.x, z: source.z, alt: source.alt, kind: 'hostile', ...(state.run && source.id !== undefined ? { sourceId: source.id } : {}),
     vx: Math.sin(yaw) * horizontalSpeed, vz: Math.cos(yaw) * horizontalSpeed, ...(dy ? { vy: dy * speedPerMeter } : {}),
@@ -343,7 +362,7 @@ function fireFriendly(
     state.shots.push({
       x, z, alt: p.altitude, kind, vx: Math.sin(yaw) * horizontalSpeed, vz: Math.cos(yaw) * horizontalSpeed,
       damage,
-      life: kind === 'twin' ? 0.68 : podLife, volley, nearMiss: false, lockId,
+      life: kind === 'twin' ? twinLife(state, target ? aimDistance : 0) : podLife, volley, nearMiss: false, lockId,
       ...(vy ? { vy } : {}),
       ...(tracerScale !== 1 ? { tracerScale } : {}),
       ...(pierce ? { pierce: { remaining: pierce + 1, hits: [] } } : {}),
@@ -437,7 +456,7 @@ function fireStrafe(state: StageState, target: Enemy, targetBand: FlightBand, au
   state.strafeAt = state.tick + weaponCooldown(state, 'twin', aurora ? CLOSE_EVOLUTIONS.aurora.adjacentCadence : STRAFE_CADENCE);
 }
 
-export function acquireAndFire(state: StageState): void {
+export function acquireAndFire(state: StageState, events?: CombatEvents): void {
   const p = state.player;
   const twinLevel = state.run?.weaponLevels.twin;
   const podLevel = state.run?.weaponLevels.pods;
@@ -451,7 +470,8 @@ export function acquireAndFire(state: StageState): void {
   const aceAngle = ace ? state.run ? aimAngle(p, ace) : Math.abs(angleTo(p.yaw, ace.x - p.x, ace.z - p.z)) : Infinity;
   const lockTicks = Math.round(LOCK_TICKS * (buffTuning(state, 'fire-control')?.lockScale ?? 1));
   const captureCone = TWIN_CONE * targetCaptureAngleScale(state);
-  const aceVisible = ace !== null && !ace.entry && aceRange <= LOCK_RANGE && aceAngle <= captureCone;
+  const forwardRange = twinRangeFor(state);
+  const aceVisible = ace !== null && !ace.entry && aceRange <= (state.run ? ACE_LOCK_RANGE : forwardRange) && aceAngle <= captureCone;
   const aceAligned = aceVisible && (state.run || inBand(p.altitude, ace.alt, weaponWindow));
   if (aceAligned && aceAngle <= Math.PI / 15) {
     const previous = state.lock?.id === ace.id ? state.lock.progress : 0;
@@ -467,10 +487,9 @@ export function acquireAndFire(state: StageState): void {
   if (aceAligned && ventOpen) twin = { ...ace, ...aceVentPosition(ace) };
   let counterFocused = !!(ventOpen && aceAligned);
   let wrong: Aim | null = aceVisible && !aceAligned && canCueAltitude(p, ace.alt) ? ace : null;
-  const forwardRange = WEAPONS.twin.tuning.range;
   let twinRange: number = twin ? aceRange : forwardRange, wrongRange: number = wrong ? aceRange : forwardRange;
   let left: Enemy | null = null, right: Enemy | null = null, rear: Enemy | null = null;
-  let leftRange = WEAPONS.pods.tuning.range[podLevel ? podLevel - 1 : 0];
+  let leftRange = state.run ? WEAPONS.pods.tuning.range[podLevel ? podLevel - 1 : 0] : LEGACY_POD_RANGE;
   let rightRange = leftRange, rearRange = leftRange;
   const reversal = state.reversal;
   const overdrive = reversal && state.tick < reversal.until ? reversal : null;
@@ -522,7 +541,7 @@ export function acquireAndFire(state: StageState): void {
         rearRange = range;
       }
     }
-    if (range < STRAFE_MIN_RANGE || range > STRAFE_RANGE || angle > STRAFE_CONE * targetCaptureAngleScale(state)) continue;
+    if (range < strafeMinRangeFor(state) || range > strafeRangeFor(state) || angle > STRAFE_CONE * targetCaptureAngleScale(state)) continue;
     if (state.run && strafeReady) lowerTargets.push({ enemy, range });
     else if (groundAa && strafeReady) lowerTargets.push({ enemy, range });
     else if (lowerBand !== null && strafeBandMatches(enemy, lowerBand, lowerBand === SKIM_BAND ? enemy.alt : BANDS[lowerBand], strafeWindow)
@@ -538,6 +557,7 @@ export function acquireAndFire(state: StageState): void {
     state.altitudeHint = null;
   }
 
+  const beforeTwin = state.shots.length;
   const primary = hasTwin && state.tick >= state.twinAt && (!overdrive || locked) ? twin : null;
   if (primary) {
     const barrels = twinLevel ? WEAPONS.twin.tuning.barrels[twinLevel - 1] : state.twinRank === 3 ? 4 : 2;
@@ -546,6 +566,7 @@ export function acquireAndFire(state: StageState): void {
     state.twinAt = state.tick + weaponCooldown(state, 'twin', cadence);
   }
   if (overdrive && reversalReady) fireOverdrive(state, overdrive, overdriveTargets);
+  const beforePods = state.shots.length;
   if (state.tick >= state.podsAt && (left || right || rear)) {
     const flank = WEAPONS.pods.tuning.flank[Math.max(1, podLevel ?? 1) - 1];
     if (left) fireFriendly(state, 'pods', podOffsets(flank, -6), left, null);
@@ -554,11 +575,14 @@ export function acquireAndFire(state: StageState): void {
     const cadence = podLevel ? WEAPONS.pods.tuning.cooldownTicks : state.podRank === 1 ? 43 : 25;
     state.podsAt = state.tick + weaponCooldown(state, 'pods', cadence);
   }
+  const beforeStrafe = state.shots.length;
   // A regular forward volley and a strafe serve separate contacts until the weapon evolves.
   const strafes = state.run && !aurora && twin && !isGroundAa(twin)
     ? lowerTargets.filter(({ enemy }) => enemy.id !== twin.id) : lowerTargets;
   fireStrafes(state, strafes, lowerBand ?? (strafes.length ? SKIM_BAND : null), aurora);
   fireStrafes(state, upperTargets, upperBand, aurora);
+  if (beforePods > beforeTwin || state.shots.length > beforeStrafe) emitWeaponFire(state, events, 'twin');
+  if (beforeStrafe > beforePods) emitWeaponFire(state, events, 'pods');
 }
 
 function fireStrafes(state: StageState, targets: RankedTarget[], band: FlightBand | null, aurora: boolean): void {
@@ -783,7 +807,8 @@ export function advanceEnemyHazards(state: StageState, ground: Ground, events?: 
     const contact = state.run ? spheresOverlap3d(playerPoint, 0, mine, MINE_RADIUS)
       : inBand(mine.alt, p.altitude) && Math.hypot(mine.x - p.x, mine.z - p.z) <= MINE_RADIUS;
     if (contact) {
-      hurtPlayer(state, mine, events, state.run ? survivorPhaseDamage(SURVIVOR_ENEMY_STATS.bomber.contact, state.tick) : 2);
+      hurtPlayer(state, mine, events, state.run
+        ? Math.min(SURVIVOR_COLLISION_DAMAGE, survivorPhaseDamage(SURVIVOR_ENEMY_STATS.bomber.contact, state.tick)) : 2);
       state.effects.push({ kind: 'burst', x: mine.x, z: mine.z, alt: mine.alt, life: 0.52 });
     } else state.enemyMines[alive++] = mine;
   }
@@ -792,7 +817,8 @@ export function advanceEnemyHazards(state: StageState, ground: Ground, events?: 
     if (puff.kind !== 'flak') continue;
     const contact = state.run ? spheresOverlap3d(playerSpatialPoint(p), 0, puff, FLAK_RADIUS)
       : inBand(puff.alt, p.altitude) && Math.hypot(puff.x - p.x, puff.z - p.z) <= FLAK_RADIUS;
-    if (contact) hurtPlayer(state, puff, events, state.run ? survivorPhaseDamage(SURVIVOR_ENEMY_STATS.turret.shot, state.tick) : 2);
+    if (contact) hurtPlayer(state, puff, events, state.run
+      ? Math.min(SURVIVOR_BOLT_DAMAGE, survivorPhaseDamage(SURVIVOR_ENEMY_STATS.turret.shot, state.tick)) : 2);
   }
 }
 
@@ -842,7 +868,7 @@ export function advanceRearBombs(state: StageState, ground: Ground): void {
   });
 }
 
-export function advanceAutoOrdnance(state: StageState, reversed: boolean): void {
+export function advanceAutoOrdnance(state: StageState, reversed: boolean, events?: CombatEvents): void {
   const run = state.run;
   if (!run) return;
   const phoenix = run.weaponLevels.phoenix ?? 0;
@@ -853,6 +879,7 @@ export function advanceAutoOrdnance(state: StageState, reversed: boolean): void 
     launchFlares(state, state.player.vx ?? 0, state.player.vz ?? 0, fan, phoenix);
     showRearLaunch(state, 'flare');
     state.weaponFireAt.phoenix = state.tick + weaponCooldown(state, 'phoenix', tuning.cooldownTicks);
+    emitWeaponFire(state, events, 'phoenix');
   }
   const bay = run.weaponLevels['bomb-bay'] ?? 0;
   if (!bay) return;
@@ -880,6 +907,7 @@ export function advanceAutoOrdnance(state: StageState, reversed: boolean): void 
   if (!followUp) state.weaponFireAt['bomb-bay'] = state.tick + weaponCooldown(state, 'bomb-bay', tuning.cooldownTicks);
   state.bayDropsLeft = carpet ? 0 : Math.max(0, (followUp ? state.bayDropsLeft ?? 1 : tuning.volley[bay - 1]) - 1);
   state.nextBayDrop = state.bayDropsLeft ? state.tick + tuning.followUpTicks : null;
+  emitWeaponFire(state, events, 'bomb-bay');
 }
 
 // Sweep the thin per-tick segment so fast bolts cannot skip a contact.
@@ -1141,6 +1169,7 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
         state.effects.push({ kind: 'hit', x: shot.x + dx * interception, z: shot.z + dz * interception, alt: shot.alt, life: 0.16 });
         shot.life = 0;
         stopped = interception;
+        emitWeaponFire(state, events, 'pods');
       } else {
         let droneHit = first;
         for (const drone of state.orbitDrones) {
@@ -1153,6 +1182,7 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
         if (droneHit < first) {
           shot.life = 0;
           stopped = droneHit;
+          emitWeaponFire(state, events, 'drones');
         } else if (playerHit < terrain) {
           if (parry) {
             const x = shot.x + dx * playerHit, z = shot.z + dz * playerHit;
@@ -1169,7 +1199,9 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
           } else {
             // Use a point back along the trajectory even when the previous pose is already inside the hit radius.
             const travel = 12;
-            const source = events?.hit ? { x: shot.x - dx * travel, z: shot.z - dz * travel, alt: shot.alt } : undefined;
+            const source = events?.hit ? {
+              x: shot.x - dx * travel, z: shot.z - dz * travel, alt: state.run ? shot.alt - dy * travel : shot.alt,
+            } : undefined;
             hurtPlayer(state, source, events, state.run ? shot.damage : 2, shot);
           }
           shot.life = 0;

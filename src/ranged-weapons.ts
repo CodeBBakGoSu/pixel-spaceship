@@ -2,6 +2,7 @@ import { aceAreaContact, VENT_RADIUS } from './wing-combat.ts';
 import { aegisBlocks } from './data/roster.ts';
 import { ACE } from './data/ace.ts';
 import { WEAPONS, type WeaponId } from './data/items.ts';
+import { emitWeaponFire, type CombatEvents } from './hostile-events.ts';
 import { adjacentBand, bandAltitude, bandDistance, contactBand, playerBand, SKIM_BAND, type FlightBand } from './bands.ts';
 import { RANGED_EVOLUTION_TUNING } from './data/ranged-evolutions.ts';
 import { familyBonus, hitWindow, railWidthScale, targetCaptureAngleScale, weaponCooldown, weaponDamage } from './loadout.ts';
@@ -105,14 +106,16 @@ function fireSeekers(state: StageState, source: Position, level: number): boolea
   return true;
 }
 
-function advanceSeekers(state: StageState, source: Position, level: number): void {
+function advanceSeekers(state: StageState, source: Position, level: number, events?: CombatEvents): void {
   if (state.tick >= (state.weaponFireAt.seeker ?? 0) && fireSeekers(state, source, level)) {
     state.weaponFireAt.seeker = state.tick + weaponCooldown(state, 'seeker', seeker.cooldownTicks);
+    emitWeaponFire(state, events, 'seeker');
   }
   const { reversal, maneuverTrail } = state;
   if (reversal && maneuverTrail && maneuverTrail.kind !== 'j-turn' && state.tick < reversal.until
     && state.seekerEchoAt !== reversal.startTick && fireSeekers(state, source, level)) {
     state.seekerEchoAt = reversal.startTick;
+    emitWeaponFire(state, events, 'seeker');
   }
 }
 
@@ -152,7 +155,7 @@ function railOverlaps(state: StageState, line: { from: Position; to: Position },
       && impactTime(from, to.x - from.x, to.z - from.z, target, width) !== Infinity;
 }
 
-function advanceRail(state: StageState, source: Position, level: number, ground: Ground): void {
+function advanceRail(state: StageState, source: Position, level: number, ground: Ground, events?: CombatEvents): void {
   let glowTargets: Target[] | undefined;
   for (const fx of state.weaponFx) {
     if (fx.kind !== 'rail-glow' || state.tick >= fx.until || !fx.to || !fx.hits || !fx.radius || !fx.damage) continue;
@@ -209,6 +212,7 @@ function advanceRail(state: StageState, source: Position, level: number, ground:
       delete state.railRepeatAt;
       state.weaponFireAt.rail = state.tick + weaponCooldown(state, 'rail', rail.cooldownTicks);
     }
+    emitWeaponFire(state, events, 'rail');
     return;
   }
   if (charge === null && !contacts.some(onRail)) return;
@@ -229,7 +233,7 @@ function flakInBand(state: StageState, origin: Position, target: Target, skybrea
   return inBand(origin.alt, target.alt, hitWindow(state, flak.halfHeight));
 }
 
-function fireFlak(state: StageState, source: Position, level: number): void {
+function fireFlak(state: StageState, source: Position, level: number, events?: CombatEvents): void {
   if (state.tick < (state.weaponFireAt.flak ?? 0)) return;
   const skybreaker = state.run?.evolutions?.flak === 'skybreaker';
   const count = Math.min(projectileRoom(state, 'flak'), skybreaker ? 1 : flak.count[level - 1]);
@@ -258,6 +262,7 @@ function fireFlak(state: StageState, source: Position, level: number): void {
     ...(skybreaker ? { skybreaker: 'primary' } : {}),
   });
   state.weaponFireAt.flak = state.tick + weaponCooldown(state, 'flak', flak.cooldownTicks);
+  emitWeaponFire(state, events, 'flak');
 }
 
 function arcNeighbours(state: StageState, from: Position, fromBand: FlightBand, to: Target, hopping: boolean): boolean {
@@ -295,12 +300,13 @@ function fireStormCrown(state: StageState, source: Position, contacts: Target[],
   return strikes > 0;
 }
 
-function fireArc(state: StageState, source: Position, level: number, ground: Ground): void {
+function fireArc(state: StageState, source: Position, level: number, ground: Ground, events?: CombatEvents): void {
   if (state.tick < (state.weaponFireAt.arc ?? 0)) return;
   const contacts = candidates(state);
   const damage = weaponDamage(state, 'arc', arc.damage);
   if (state.run?.evolutions?.arc === 'storm-crown' && fireStormCrown(state, source, contacts, damage, ground)) {
     state.weaponFireAt.arc = state.tick + weaponCooldown(state, 'arc', arc.cooldownTicks);
+    emitWeaponFire(state, events, 'arc');
     return;
   }
   const used = new Set<number>();
@@ -346,17 +352,18 @@ function fireArc(state: StageState, source: Position, level: number, ground: Gro
     state.weaponFx.push({ kind: 'arc-blast', from, radius: arc.explosionRadius, until: state.tick + BLAST_TICKS });
   }
   state.weaponFireAt.arc = state.tick + weaponCooldown(state, 'arc', arc.cooldownTicks);
+  emitWeaponFire(state, events, 'arc');
 }
 
-export function advanceRangedWeapons(state: StageState, ground: Ground): void {
+export function advanceRangedWeapons(state: StageState, ground: Ground, events?: CombatEvents): void {
   if (!state.run) return;
   const { x, z, altitude: alt } = state.player;
   const source = { x, z, alt };
   const levels = state.run.weaponLevels;
-  if (levels.seeker) advanceSeekers(state, source, levels.seeker);
-  if (levels.rail) advanceRail(state, source, levels.rail, ground);
-  if (levels.flak) fireFlak(state, source, levels.flak);
-  if (levels.arc) fireArc(state, source, levels.arc, ground);
+  if (levels.seeker) advanceSeekers(state, source, levels.seeker, events);
+  if (levels.rail) advanceRail(state, source, levels.rail, ground, events);
+  if (levels.flak) fireFlak(state, source, levels.flak, events);
+  if (levels.arc) fireArc(state, source, levels.arc, ground, events);
 }
 
 function seekerContact(state: StageState, shot: Extract<RangedShot, { kind: 'seeker' }>): Target | null {

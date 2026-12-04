@@ -1,6 +1,7 @@
 import { aceAreaContact } from './wing-combat.ts';
 import { WEAPONS } from './data/items.ts';
 import { CLOSE_EVOLUTIONS } from './data/close-evolutions.ts';
+import { emitWeaponFire, type CombatEvents } from './hostile-events.ts';
 import { buffTuning, hitWindow, weaponCooldown, weaponDamage } from './loadout.ts';
 import { activeAce, aceVulnerable, clamp, HIT_WINDOW, hurtAce, hurtEnemy, inBand, projectileRoom, rearWeaponCredit, STEP,
   TICKS_PER_SECOND } from './stage-combat.ts';
@@ -38,13 +39,14 @@ function crossesWake(trail: WakeSegment[], target: Position, width: number, wind
   return false;
 }
 
-function advanceWake(state: StageState, level: number): void {
+function advanceWake(state: StageState, level: number, events?: CombatEvents): void {
   const tuning = WEAPONS.ion.tuning, trail = state.ionWake, p = state.player;
   const plasma = !!state.run?.evolutions.ion;
   const evolved = CLOSE_EVOLUTIONS.plasma;
   const sampleTicks = plasma ? evolved.sampleTicks : tuning.sampleTicks;
   const lifeTicks = plasma ? evolved.lifeTicks : tuning.lifeTicks[level - 1];
   while (trail.length && state.tick >= trail[0].until) trail.shift();
+  let activated = !trail.length;
   if (!trail.length || state.tick % sampleTicks === 0) {
     const lanes = plasma ? [0] : tuning.count[level - 1] === 1 ? [0] : tuning.count[level - 1] === 2 ? [1, 2] : [0, 1, 2];
     const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
@@ -70,6 +72,7 @@ function advanceWake(state: StageState, level: number): void {
         hurtAce(state, target, damage, 'ion', contact);
       } else hurtEnemy(state, target, damage, { weapon: 'ion' });
       (target.ionReadyAt ??= [0, 0, 0])[lane] = next;
+      activated = true;
     }
   };
   for (const enemy of state.enemies) {
@@ -77,6 +80,7 @@ function advanceWake(state: StageState, level: number): void {
   }
   const ace = activeAce(state);
   if (ace && aceVulnerable(ace)) hitLanes(ace);
+  if (activated) emitWeaponFire(state, events, 'ion');
   if (level >= tuning.salvageAt) {
     const pickupWindow = HIT_WINDOW + (state.run ? 0 : buffTuning(state, 'magnet-core')?.extraWindow ?? 0);
     for (const pickup of state.pickups) {
@@ -86,7 +90,7 @@ function advanceWake(state: StageState, level: number): void {
   }
 }
 
-function advanceDrones(state: StageState, level: number): void {
+function advanceDrones(state: StageState, level: number, events?: CombatEvents): void {
   const tuning = WEAPONS.drones.tuning, p = state.player;
   const collector = !!state.run?.evolutions.drones;
   const drones = state.orbitDrones, count = Math.max(collector ? CLOSE_EVOLUTIONS.collector.count : 0, tuning.count[level - 1]);
@@ -98,6 +102,7 @@ function advanceDrones(state: StageState, level: number): void {
   let shotRoom = (collector || level >= tuning.fireAt) && state.tick >= (state.weaponFireAt.drones ?? 0)
     ? projectileRoom(state, 'drones') : 0;
   let fired = false;
+  let hit = false;
   for (let i = 0; i < count; i++) {
     const inner = double && i % 2 === 1;
     const orbit = 2 * Math.PI * ((inner ? -1 : 1) * state.tick / tuning.periodTicks + i / count);
@@ -115,6 +120,7 @@ function advanceDrones(state: StageState, level: number): void {
       if (range <= tuning.hitRadius && state.tick >= (enemy.droneReadyAt ?? 0)) {
         hurtEnemy(state, enemy, damage, { weapon: 'drones' });
         enemy.droneReadyAt = next;
+        hit = true;
       }
       if (shotRoom && enemy.hp && range < best) {
         best = range;
@@ -127,6 +133,7 @@ function advanceDrones(state: StageState, level: number): void {
         const contact = aceAreaContact(state, ace, vent => distanceSquared3d(drone, vent) <= tuning.hitRadius ** 2);
         hurtAce(state, ace, damage, 'drones', contact);
         ace.droneReadyAt = next;
+        hit = true;
       }
       if (shotRoom && ace.hp && range < best) target = ace;
     }
@@ -150,6 +157,7 @@ function advanceDrones(state: StageState, level: number): void {
   }
   drones.length = count;
   if (fired) state.weaponFireAt.drones = state.tick + weaponCooldown(state, 'drones', tuning.fireCooldownTicks);
+  if (hit || fired) emitWeaponFire(state, events, 'drones');
 }
 
 function collectWithDrones(state: StageState, ground?: Ground): void {
@@ -195,7 +203,7 @@ function collectWithDrones(state: StageState, ground?: Ground): void {
   }
 }
 
-function advanceAegis(state: StageState): void {
+function advanceAegis(state: StageState, events?: CombatEvents): void {
   const tuning = CLOSE_EVOLUTIONS.aegis, p = state.player;
   const damage = weaponDamage(state, 'pods', tuning.damage);
   const next = state.tick + weaponCooldown(state, 'pods', tuning.hitCooldownTicks);
@@ -205,24 +213,29 @@ function advanceAegis(state: StageState): void {
     : inBand(p.altitude, target.alt, window)
       && Math.abs(Math.hypot(target.x - p.x, target.z - p.z) - tuning.radius) <= tuning.halfWidth;
   const window = hitWindow(state);
+  let hit = false;
   for (const enemy of state.enemies) {
     if (!enemy.hp || enemy.entry || state.tick < (enemy.aegisReadyAt ?? 0) || !colliding(enemy, window)) continue;
     hurtEnemy(state, enemy, damage, rearWeaponCredit(state, enemy, 'pods'));
     enemy.aegisReadyAt = next;
+    hit = true;
   }
   const ace = activeAce(state);
-  if (!ace || !aceVulnerable(ace) || state.tick < (ace.aegisReadyAt ?? 0) || !colliding(ace, window)) return;
-  hurtAce(state, ace, damage, 'pods', aceAreaContact(state, ace, vent => colliding(vent, window)));
-  ace.aegisReadyAt = next;
+  if (ace && aceVulnerable(ace) && state.tick >= (ace.aegisReadyAt ?? 0) && colliding(ace, window)) {
+    hurtAce(state, ace, damage, 'pods', aceAreaContact(state, ace, vent => colliding(vent, window)));
+    ace.aegisReadyAt = next;
+    hit = true;
+  }
+  if (hit) emitWeaponFire(state, events, 'pods');
 }
 
-export function advanceSupportWeapons(state: StageState, _ground?: Ground): void {
+export function advanceSupportWeapons(state: StageState, _ground?: Ground, events?: CombatEvents): void {
   const wake = state.run?.weaponLevels.ion, drones = state.run?.weaponLevels.drones;
-  if (wake) advanceWake(state, wake);
+  if (wake) advanceWake(state, wake, events);
   else state.ionWake.length = 0;
   if (drones) {
-    advanceDrones(state, drones);
+    advanceDrones(state, drones, events);
     if (state.run?.evolutions.drones) collectWithDrones(state, _ground);
   } else state.orbitDrones.length = 0;
-  if (state.run?.evolutions.pods) advanceAegis(state);
+  if (state.run?.evolutions.pods) advanceAegis(state, events);
 }

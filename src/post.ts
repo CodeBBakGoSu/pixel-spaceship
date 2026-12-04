@@ -16,6 +16,11 @@ const response = (endpoints: readonly [number, number], boost: number) =>
 export const vignetteAmount = (boost: number) => response(POST.vignette.strength, boost);
 export const vignetteRadius = (boost: number) => response(POST.vignette.innerRadius, boost);
 
+export function lowHullDesaturation(hull: number, maxHull: number): number {
+  if (maxHull <= 0 || hull > maxHull * 0.25) return 0;
+  return response([0.25, 0.35], 1 - hull / (maxHull * 0.25));
+}
+
 // Invert smoothstep at the start of the step rounded to full fog.
 const fullFogFactor = 1 - 0.5 / POST.haze.steps;
 const fullHazeDepth = 0.5 - Math.sin(Math.asin(1 - 2 * fullFogFactor) / 3);
@@ -129,6 +134,7 @@ const COMPOSITE = /* glsl */`
   uniform float cloudFlash;
   uniform float grainAmount;
   uniform float grainFrame;
+  uniform float desaturation;
   varying vec2 coords;
 
   void main() {
@@ -139,6 +145,10 @@ const COMPOSITE = /* glsl */`
       float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
       vec3 graded = mix(vec3(luma), rgb, 1.0 + vivid);
       rgb = mix(rgb, (graded - 0.18) * ${1 + POST.contrast} + 0.18, base.a);
+    }
+    if (desaturation > 0.0) {
+      float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      rgb = mix(rgb, vec3(luma), desaturation);
     }
     if (vignette > 0.0) {
       float radius = length(coords * 2.0 - 1.0);
@@ -198,6 +208,22 @@ class BloomPass {
     renderer.setRenderTarget(this.vertical);
     renderer.render(this.scene, this.camera);
   }
+
+  prewarm(renderer: WebGLRenderer): void {
+    const target = renderer.getRenderTarget();
+    const material = this.mesh.material;
+    try {
+      renderer.setRenderTarget(this.horizontal);
+      this.mesh.material = this.blurX;
+      renderer.compile(this.scene, this.camera);
+      renderer.setRenderTarget(this.vertical);
+      this.mesh.material = this.blurY;
+      renderer.compile(this.scene, this.camera);
+    } finally {
+      this.mesh.material = material;
+      renderer.setRenderTarget(target);
+    }
+  }
 }
 
 export class FlightPost {
@@ -215,7 +241,7 @@ export class FlightPost {
     this.uniforms = {
       source: { value: source }, bloom: { value: source }, bloomAmount: { value: 0 },
       vivid: { value: 0 }, vignette: { value: 0 }, innerRadius: { value: POST.vignette.innerRadius[0] as number },
-      cloudFlash: { value: 0 }, grainAmount: { value: 0 }, grainFrame: { value: 0 },
+      cloudFlash: { value: 0 }, grainAmount: { value: 0 }, grainFrame: { value: 0 }, desaturation: { value: 0 },
     };
     const material = new ShaderMaterial({ ...passMaterial, fragmentShader: COMPOSITE, uniforms: this.uniforms });
     this.mesh = new Mesh(this.geometry, material);
@@ -235,13 +261,18 @@ export class FlightPost {
     uniforms.grainAmount.value = tier === 'desktop' && this.grain ? POST.grain.amount : 0;
   }
 
+  prewarm(renderer: WebGLRenderer): void {
+    if (this.tier === 'desktop') this.bloom?.prewarm(renderer);
+  }
+
   // Draw optional blur targets before the caller composites the final screen and rear inset.
-  prepare(renderer: WebGLRenderer, boost: number, cloudFlash = 0, grainFrame = 0): void {
+  prepare(renderer: WebGLRenderer, boost: number, cloudFlash = 0, grainFrame = 0, desaturation = 0): void {
     const enabled = this.tier !== 'off';
     this.uniforms.vignette.value = enabled ? vignetteAmount(boost) : 0;
     this.uniforms.innerRadius.value = vignetteRadius(boost);
     this.uniforms.cloudFlash.value = enabled ? POST.cloudFlash * unit(cloudFlash) : 0;
     this.uniforms.grainFrame.value = grainFrame;
+    this.uniforms.desaturation.value = enabled ? unit(desaturation) : 0;
     if (this.tier === 'desktop') this.bloom!.draw(renderer);
   }
 }

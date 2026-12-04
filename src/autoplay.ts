@@ -216,7 +216,9 @@ export function autopilotInput(state: StageState, mode: PilotMode = 'full', grou
   let view: StageState['view'] = 'overhead';
   if (mode === 'full' && target.kind !== 'home') {
     if (Math.abs(delta) > 12 || acceptingPass) view = 'chase';
-    else if (target.kind === 'ace' || (target.kind === 'enemy' && Math.abs(angle) < 0.35 && range < PILOT_ROUTE.cockpitRange)) view = 'cockpit';
+    else if (target.kind === 'ace' || (target.kind === 'enemy' && Math.abs(angle) < 0.35 && range < PILOT_ROUTE.cockpitRange)) {
+      view = state.run ? 'chase' : 'cockpit';
+    }
   }
   const dodge = state.invulnerability === 0
     ? dodgeClimb(state, mode, climb, agility, state.run ? tactics.dodgeQuality : 1, ground)
