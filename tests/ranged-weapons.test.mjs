@@ -147,6 +147,34 @@ test('Seeker level five carries six larger blasts and triggers one separate loop
   assert.ok(splash.hp < targetHull);
 });
 
+test('Lv1 seekers focus on priority targets and reacquire an elite after a miniboss falls', () => {
+  const state = setup('seeker');
+  const regular = contact(state, 0, 40);
+  const elite = contact(state, 12, 80);
+  elite.elite = true;
+  const boss = contact(state, 0, 125);
+  boss.sortieBoss = { role: 'leader' };
+  advanceRangedWeapons(state, ground);
+  assert.deepEqual(state.shots.map(shot => shot.targetId), [boss.id, boss.id, elite.id]);
+
+  boss.hp = 0;
+  const [first] = state.shots;
+  advanceRangedShot(state, first, ground);
+  assert.equal(first.targetId, elite.id);
+  elite.hp = 0;
+  advanceRangedShot(state, first, ground);
+  assert.equal(first.targetId, regular.id);
+
+  const ace = makeAce(state, ground);
+  Object.assign(ace, { x: 0, z: 110, alt: mid });
+  delete ace.entry;
+  state.boss = ace;
+  state.lock = { id: ace.id, progress: 1, ready: true };
+  state.tick = state.weaponFireAt.seeker;
+  advanceRangedWeapons(state, ground);
+  assert.ok(state.shots.slice(-3).every(shot => shot.targetId === ace.id && shot.lockId === ace.id));
+});
+
 test('Rail charges for 54 ticks, pierces a line, and ends against intervening terrain', () => {
   const state = setup('rail');
   const terrain = (x, z) => z >= 118 && z <= 126 ? 150 : 35;

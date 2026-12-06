@@ -70,7 +70,12 @@ function advanceWake(state: StageState, level: number, events?: CombatEvents): v
       if (target.kind === 'ace') {
         const contact = aceAreaContact(state, target, vent => crossesWake(segments[lane], vent, width, window, plasma, !!state.run));
         hurtAce(state, target, damage, 'ion', contact);
-      } else hurtEnemy(state, target, damage, { weapon: 'ion' });
+      } else {
+        hurtEnemy(state, target, damage, { weapon: 'ion' });
+        if (state.run && target.hp && target.kind !== 'turret' && !target.sortieBoss) {
+          target.ionSlowUntil = state.tick + tuning.slowTicks;
+        }
+      }
       (target.ionReadyAt ??= [0, 0, 0])[lane] = next;
       activated = true;
     }

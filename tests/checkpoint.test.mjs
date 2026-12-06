@@ -265,6 +265,25 @@ test('old checkpoints carry manual bomb progress forward for the pilot and the c
   stepStage(restored, {}, ground);
   assert.equal(restored.metrics.bombsDropped, 5);
 });
+
+test('resuming a checkpoint retires legacy Bomb Bay follow-ups and fire patches', () => {
+  const state = stateAt(7200);
+  const position = { x: state.player.x, z: state.player.z, alt: state.player.altitude };
+  state.nextBayDrop = state.tick + 12;
+  state.weaponFx.push({ kind: 'ground-fire', from: position, until: state.tick + 60, radius: 50, damage: 8, hits: [] });
+  state.weaponFx.push({ kind: 'flare-spread', from: position, until: state.tick + 24, radius: 8 });
+  const enemy = makeEnemy(state, position.x + 18, position.z, 1);
+  enemy.ionSlowUntil = state.tick + 24;
+  enemy.bombStagger = { x: 33, z: 7, until: state.tick + 12 };
+  state.enemies.push(enemy);
+
+  const restored = decodeCheckpoint(encodeCheckpoint(state), ground);
+  assert.equal(restored.nextBayDrop, null);
+  assert.deepEqual(restored.weaponFx.map(fx => fx.kind), ['flare-spread']);
+  const resumedEnemy = restored.enemies.find(target => target.id === enemy.id);
+  assert.equal(resumedEnemy.ionSlowUntil, enemy.ionSlowUntil);
+  assert.deepEqual(resumedEnemy.bombStagger, enemy.bombStagger);
+});
 test('v1 checkpoints migrate altitude-task progress and retain partial Bill completion', () => {
   const envelope = JSON.parse(encodeCheckpoint(stateAt(7200)));
   envelope.version = 1;

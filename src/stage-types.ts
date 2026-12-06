@@ -201,6 +201,8 @@ export type Enemy = Position & {
   burnNextAt?: number;
   burnDamage?: number;
   burnCredit?: KillCredit;
+  bombStagger?: Point & { until: number };
+  ionSlowUntil?: number;
   ionReadyAt?: [number, number, number];
   droneReadyAt?: number;
   aegisReadyAt?: number;
@@ -231,15 +233,16 @@ type ShotCommon = Position & {
   pierce?: { remaining: number; hits: number[] };
 };
 export type Shot = ShotCommon & (
-  { kind: 'twin' | 'pods' | 'hostile'; hostileKind?: 'ace-missile' | 'ace-gun'; reversal?: { remaining: number; hits: number[] }; reversalTick?: number } |
+  { kind: 'twin' | 'pods' | 'hostile'; hostileKind?: 'ace-missile' | 'ace-gun'; decoyed?: true;
+    reversal?: { remaining: number; hits: number[] }; reversalTick?: number } |
   { kind: 'strafe'; targetBand: FlightBand; targetAltitude?: number; vy: number; reversal?: never; reversalTick?: never } |
   { kind: 'drone-bolt'; weapon: 'drones'; reversal?: never; reversalTick?: never } |
   (RangedShotFields & { reversal?: never; reversalTick?: never })
 );
 export type RearBomb = Position & { born: number; vx: number; vz: number; weapon?: 'bomb-bay';
-  radius?: number; damage?: number; ceiling?: number; carpet?: true; groundFire?: true };
+  radius?: number; damage?: number; ceiling?: number; carpet?: true; shockwave?: true };
 export type Flare = Position & { born: number; vx: number; vz: number; vy: number; weapon?: 'phoenix';
-  lifeTicks?: number; burnTicks?: number; damage?: number; spread?: number; phoenix?: true; sourceBand?: FlightBand };
+  lifeTicks?: number; burnTicks?: number; damage?: number; spread?: number; phoenix?: true; sourceBand?: FlightBand; settled?: true };
 export type WeaponFx = {
   kind: 'rail-charge' | 'rail-beam' | 'rail-glow' | 'arc-link' | 'flak-blast' | 'seeker-blast' | 'arc-blast' | 'flare-spread' | 'ground-fire';
   from: Position;
@@ -248,14 +251,13 @@ export type WeaponFx = {
   halfHeight?: number;
   damage?: number;
   hits?: number[];
-  ceiling?: number;
   until: number;
 };
 export type RearGlimpse = { kind: 'bomb' | 'flare'; since: number; until: number; target?: Position };
 export type EnemyMine = Position & { born: number };
 export type Effect = Position & (
   { kind: 'hit' | 'burst'; life: number } |
-  { kind: 'bomb-blast'; life: number; radius?: number } |
+  { kind: 'bomb-blast'; life: number; radius?: number; clearRadius?: number; staggerTicks?: number } |
   { kind: 'flak'; life: number } |
   { kind: 'miss'; life: number; delta: number; vx: number; vz: number }
 );
@@ -381,8 +383,8 @@ export type StageState = {
   weaponFx: WeaponFx[];
   ionWake: (Position & { until: number; lane?: number })[];
   orbitDrones: (Position & { yaw: number })[];
+  // Retained for saves and the Legacy replay state.
   nextBayDrop: number | null;
-  bayDropsLeft?: number;
   nextId: number;
   nextVolley: number;
   tick: number;

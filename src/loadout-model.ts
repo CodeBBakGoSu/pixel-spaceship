@@ -162,8 +162,7 @@ function weaponGrowth(id: WeaponId, current: number, next: number, t: Translator
     case 'bomb-bay': {
       const b = WEAPONS['bomb-bay'].tuning;
       change(b.radius, 'draft.growth.radius', meters);
-      change(b.volley, 'draft.growth.bombs');
-      at(b.fireAt, 'draft.growth.groundFire', seconds(b.fireTicks));
+      at(b.shockwaveAt, 'draft.growth.shockwave');
       break;
     }
     case 'arc': {

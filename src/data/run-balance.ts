@@ -37,8 +37,10 @@ export const PLAYER_PROJECTILES = {
 } as const;
 
 export const REAR_ORDNANCE = {
-  bomb: { proximity: scaleTravel(16), clearRadius: scaleTravel(28) },
-  flare: { aftOffset: scaleTravel(8), kick: scaleTravel(70), fanSpacing: scaleTravel(3.4), lateralSpeed: scaleTravel(10) },
+  bomb: { proximity: scaleTravel(16), clearRadius: scaleTravel(28), clearScale: 1.22,
+    stagger: { ticks: 12, speed: scaleTravel(17) }, shockwave: { ticks: 22, speed: scaleTravel(23) } },
+  flare: { aftOffset: scaleTravel(8), kick: scaleTravel(70), fanSpacing: scaleTravel(3.4), lateralSpeed: scaleTravel(10),
+    settleTicks: 30, decoyRange: scaleTravel(48) },
 } as const;
 
 export const REPLAY_RISK_HULL = 40;

@@ -1,6 +1,8 @@
 import { BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, Mesh, MeshBasicMaterial, type Object3D } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EVOLUTIONS, WEAPON_IDS, type WeaponId } from './data/items.ts';
 import type { RunProgression } from './progression.ts';
+import type { WeaponModelId, WeaponModels } from './weapon-models.ts';
 
 // Ship-local meters, with the nose toward -Z. Dark sockets reach into the hull or spar.
 type Block = readonly [x: number, y: number, z: number, width: number, height: number, length: number, color: number];
@@ -155,6 +157,28 @@ const EVOLVED_MOUNTS: Record<WeaponId, readonly Block[]> = {
   ],
 };
 
+type ModelMount = {
+  model: WeaponModelId;
+  centers: readonly (readonly [number, number, number])[];
+  scale: number;
+  tint?: number;
+  overlay?: true;
+};
+const MODEL_MOUNTS: Partial<Record<WeaponId, readonly [ModelMount?, ModelMount?]>> = {
+  twin: [
+    { model: 'twin-shroud', centers: [[-1.52, 0.85, -11.5], [1.52, 0.85, -11.5]], scale: 4.5 },
+    { model: 'aurora-rotary', centers: [[-1.68, 0.95, -12.1], [1.68, 0.95, -12.1]], scale: 5.2 },
+  ],
+  pods: [{ model: 'wing-pod', centers: [[-9.35, 1.12, 5], [9.35, 1.12, 5]], scale: 4.5 }],
+  seeker: [undefined, { model: 'swarm-rack', centers: [[-6.64, 1.16, 2.65], [6.64, 1.16, 2.65]], scale: 5 }],
+  rail: [undefined, { model: 'prism-lance', centers: [[3.37, 2.78, -7.4]], scale: 7.2, overlay: true }],
+  ion: [
+    { model: 'ion-emitter', centers: [[0, 2.3, 9.7]], scale: 4.1 },
+    { model: 'ion-emitter', centers: [[0, 2.65, 9.9]], scale: 5.3, tint: 0xdfb4ff },
+  ],
+  arc: [undefined, { model: 'storm-crown', centers: [[4.5, 2.95, 0.1]], scale: 4.6, overlay: true }],
+};
+
 const UNIT = new BoxGeometry();
 const UNIT_POSITIONS = UNIT.getAttribute('position');
 const FACE_SHADE = [0.72, 0.55, 1, 0.48, 0.8, 0.66];
@@ -182,10 +206,40 @@ function meshBlocks(blocks: readonly Block[]): BufferGeometry {
   return geometry;
 }
 
-export class WeaponMounts {
-  private readonly mounts: { id: WeaponId; mesh: Mesh; normal: BufferGeometry; evolved: BufferGeometry }[];
+function bakeModelMount(source: BufferGeometry, mount: ModelMount, primitive: BufferGeometry): BufferGeometry {
+  const position = source.getAttribute('position');
+  const color = source.getAttribute('color');
+  const tint = new Color(mount.tint ?? 0xffffff);
+  const positions = new Float32BufferAttribute(new Float32Array(position.count * 3), 3);
+  const colors = new Float32BufferAttribute(new Float32Array(position.count * 3), 3);
+  for (let i = 0; i < position.count; i++) {
+    positions.setXYZ(i, position.getX(i), position.getY(i), position.getZ(i));
+    colors.setXYZ(i, color.getX(i) * tint.r, color.getY(i) * tint.g, color.getZ(i) * tint.b);
+  }
+  const parts = mount.centers.map(([x, y, z]) => new BufferGeometry()
+    .setIndex(source.index)
+    .setAttribute('position', positions.clone())
+    .setAttribute('color', colors)
+    .scale(mount.scale, mount.scale, mount.scale)
+    .translate(x, y, z));
+  if (mount.overlay) parts.push(primitive);
+  const geometry = mergeGeometries(parts)!;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
 
-  constructor(ship: Object3D) {
+export class WeaponMounts {
+  private readonly models?: Pick<WeaponModels, 'get'>;
+  private readonly mounts: {
+    id: WeaponId;
+    mesh: Mesh;
+    primitive: readonly [BufferGeometry, BufferGeometry];
+    loaded: [BufferGeometry?, BufferGeometry?];
+  }[];
+
+  constructor(ship: Object3D, models?: Pick<WeaponModels, 'get'>) {
+    this.models = models;
     const material = new MeshBasicMaterial({ vertexColors: true });
     this.mounts = WEAPON_IDS.map(id => {
       const normal = meshBlocks(MOUNTS[id]);
@@ -194,14 +248,21 @@ export class WeaponMounts {
       mesh.name = `Weapon mount ${id}`;
       mesh.visible = false;
       ship.add(mesh);
-      return { id, mesh, normal, evolved };
+      return { id, mesh, primitive: [normal, evolved], loaded: [] };
     });
   }
 
   update(levels: RunProgression['weaponLevels'] | undefined, evolutions?: RunProgression['evolutions']): void {
-    for (const { id, mesh, normal, evolved } of this.mounts) {
+    for (const { id, mesh, primitive, loaded } of this.mounts) {
       mesh.visible = !!levels?.[id];
-      if (mesh.visible) mesh.geometry = evolutions?.[id] === EVOLUTIONS[id].id ? evolved : normal;
+      if (!mesh.visible) continue;
+      const variant = evolutions?.[id] === EVOLUTIONS[id].id ? 1 : 0;
+      const mount = MODEL_MOUNTS[id]?.[variant];
+      if (mount && !loaded[variant]) {
+        const geometry = this.models?.get(mount.model);
+        if (geometry) loaded[variant] = bakeModelMount(geometry, mount, primitive[variant]);
+      }
+      mesh.geometry = loaded[variant] ?? primitive[variant];
     }
   }
 }

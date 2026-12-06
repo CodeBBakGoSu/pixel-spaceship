@@ -1,9 +1,9 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Fog, Group,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Fog, Group,
   InstancedBufferAttribute, InstancedMesh, Object3D,
   Mesh, MeshBasicMaterial, NearestFilter, OrthographicCamera, PerspectiveCamera, PlaneGeometry,
   RingGeometry, Scene, TorusGeometry, Vector3, WebGLRenderer, WebGLRenderTarget,
-  Vector4, type BufferGeometry, type Camera,
+  Vector4, type Camera,
 } from 'three';
 import { OverheadFollow, overheadZoom, ViewTransition } from './view-transition.ts';
 import { WingVisuals } from './wing-visuals.ts';
@@ -25,9 +25,11 @@ import { CHESTS, WEAPONS, type WeaponId } from './data/items.ts';
 import { PHASES, SWARM_CAPS } from './data/phases.ts';
 // --- S7f lane ---
 import { DEFAULT_QUALITY, RENDER_QUALITY, type RenderQuality } from './data/render-quality.ts';
+import { REAR_ORDNANCE } from './data/run-balance.ts';
 import { renderBuffer } from './layout.ts';
 import { PickupVisuals } from './pickup-visuals.ts';
 import { SortieVfx, type PickupVisualEvent, type SortieVfxMode } from './sortie-vfx.ts';
+import { bombClearRadius, bombStaggerFlash } from './survivor-weapon-vfx.ts';
 import { AdaptiveQuality } from './render-quality.ts';
 import { ROLLS } from './data/roll.ts';
 import { ENEMY_KINDS, NEW_ENEMY_KINDS, type EnemyKind } from './enemy-kinds.ts';
@@ -53,6 +55,7 @@ import { rollAltitude, rollAttitude } from './roll.ts';
 import { BOMB_BLAST_RADIUS, clamp, FLAK_LIFE, FLAK_RADIUS, MINE_LIMIT, SHOT_LIMIT,
   STEP, TICKS_PER_SECOND } from './stage-combat.ts';
 import type { Effect, ManeuverTrail, Position, Roll, Shot, StageState } from './stage-types.ts';
+import { WeaponModels } from './weapon-models.ts';
 import { orbitDroneGeometry, WeaponMounts } from './weapon-render.ts';
 // --- S7d lane ---
 import { TERRAIN_STREAM } from './data/terrain-stream.ts';
@@ -250,7 +253,8 @@ export class FlightScene {
   private readonly chaseHullSize = new Vector3();
   private chaseLift = 0;
   private chasePoseTick = -Infinity;
-  private readonly weaponMounts = new WeaponMounts(this.ship);
+  private readonly weaponModels = new WeaponModels();
+  private readonly weaponMounts = new WeaponMounts(this.ship, this.weaponModels);
   private readonly bodyShimmer = new Mesh(new TorusGeometry(1, 0.032, 4, 24),
     new MeshBasicMaterial({ color: 0xabf4ff, transparent: true, depthWrite: false }));
   private readonly trailMaterial = new MeshBasicMaterial({ transparent: true, opacity: 0.94, depthWrite: false });
@@ -270,7 +274,7 @@ export class FlightScene {
   private readonly rollTo: Position = { x: 0, z: 0, alt: 0 };
   private readonly rollPose = { pitch: 0, roll: 0, cockpitPitch: 0, cameraPitch: 0, cameraBank: 0, inverted: false };
   private readonly exhaust = new EngineExhaust(this.ship);
-  private readonly flareVisuals = new FlareVisuals();
+  private readonly flareVisuals = new FlareVisuals(this.weaponModels);
   // --- S7f lane ---
   private readonly drones = instances(bakeAirframe(enemyAirframe('patrol')), REGULAR_RENDER_CAP, this.voxelMaterial);
   private readonly gnats = makeGnatBatch();
@@ -292,6 +296,8 @@ export class FlightScene {
   private readonly sortieVfx = new SortieVfx(TICKS_PER_SECOND);
   private readonly chestMarkers = makeChestBatch();
   private readonly bullets = instances(new BoxGeometry(), SHOT_LIMIT);
+  private readonly seekers = instances(new BufferGeometry(), SHOT_LIMIT, this.voxelMaterial);
+  private readonly flakShells = instances(new BufferGeometry(), SHOT_LIMIT, this.voxelMaterial);
   private readonly projectileTrail = new ProjectileTrails();
   private readonly shotTraces = instances(new BoxGeometry(), PROJECTILE_TRAIL_CAP,
     new MeshBasicMaterial({ transparent: true, opacity: 0.44, depthWrite: false }));
@@ -301,11 +307,13 @@ export class FlightScene {
     new MeshBasicMaterial({ color: SHADOW.color, map: jetShadowTexture(), opacity: SHADOW.enemyOpacity,
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   private readonly bombs = instances(new BoxGeometry(), BOMB_VISUAL_LIMIT);
+  private readonly bombModels = instances(new BufferGeometry(), BOMB_VISUAL_LIMIT, this.voxelMaterial);
   private readonly mines = instances(new BoxGeometry(), MINE_LIMIT);
   private readonly flak = instances(new TorusGeometry(1, 0.025, 4, 28).rotateX(-Math.PI / 2), FLAK_RING_LIMIT);
-  private readonly blast = instances(new TorusGeometry(1, 0.03, 4, 48).rotateX(-Math.PI / 2), BOMB_VISUAL_LIMIT,
-    new MeshBasicMaterial({ color: 0xffb957 }));
-  private readonly defenseDrones = instances(orbitDroneGeometry(), ORBIT_DRONE_LIMIT, this.voxelMaterial);
+  private readonly blast = instances(new TorusGeometry(1, 0.03, 4, 48).rotateX(-Math.PI / 2), BOMB_VISUAL_LIMIT);
+  private readonly blastDust = new Color(0x8c8176);
+  private readonly dronePrimitive = orbitDroneGeometry();
+  private readonly defenseDrones = instances(this.dronePrimitive, ORBIT_DRONE_LIMIT, this.voxelMaterial);
   private readonly weaponLinks = instances(new BoxGeometry(), WEAPON_LINK_LIMIT,
     new MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false }));
   private readonly weaponRings = instances(new RingGeometry(0.91, 1, 20).rotateX(-Math.PI / 2), WEAPON_RING_LIMIT,
@@ -316,6 +324,7 @@ export class FlightScene {
     new MeshBasicMaterial({ color: 0x62edff, transparent: true, opacity: 0.5, depthWrite: false }));
   private readonly aegisSupports = instances(new BoxGeometry(), 32,
     new MeshBasicMaterial({ color: 0x62edff, transparent: true, opacity: 0.38, depthWrite: false }));
+  private readonly aegisFrame = instances(new BufferGeometry(), 1, this.voxelMaterial);
   private readonly flakColumns = instances(new CylinderGeometry(1, 1, 2, 12, 1, true), FLAK_COLUMN_LIMIT,
     new MeshBasicMaterial({ transparent: true, opacity: 0.18, depthWrite: false, side: DoubleSide, forceSinglePass: true }));
   private readonly arcMiddle: Position = { x: 0, z: 0, alt: 0 };
@@ -362,7 +371,7 @@ export class FlightScene {
       this.shadows, this.bombs, this.blast, this.mines, this.flak, this.ghost, this.ribbon, this.pursuitRings, this.bodyShimmer,
       this.flareVisuals.group, this.hostileVisuals.group, this.enemyTrails, this.altitudeCueLines, this.altitudeCueTicks,
       this.defenseDrones, this.weaponLinks, this.weaponRings, this.aegisInnerRings, this.aegisOuterRings,
-      this.aegisSupports, this.flakColumns);
+      this.aegisSupports, this.flakColumns, this.seekers, this.flakShells, this.bombModels, this.aegisFrame);
     // The camera looking through the tail must skip the player's model and forward-facing markers.
     this.ship.traverse(object => object.layers.set(MAIN_CAMERA_LAYER));
     if (this.feelEnabled) this.atmosphere.wind.layers.set(MAIN_CAMERA_LAYER);
@@ -543,8 +552,8 @@ export class FlightScene {
     this.hostileVisuals.muzzle(shot, shape, x, z, alt, tick);
   }
 
-  hostileImpact(shot: Shot, x: number, z: number, alt: number, tick: number): void {
-    this.hostileVisuals.impact(shot, x, z, alt, tick);
+  hostileImpact(shot: Shot, x: number, z: number, alt: number, tick: number, flareContact = false): void {
+    if (!flareContact || !this.sortieVfx.flareDecoyImpact({ x, z, alt }, tick)) this.hostileVisuals.impact(shot, x, z, alt, tick);
   }
 
   hostileGraze(shot: Shot, x: number, z: number, alt: number, tick: number): void {
@@ -614,7 +623,7 @@ export class FlightScene {
       reveal > 0 ? glimpse?.target : rearPursuit, forwardBank);
     // TOP uses a flattened altitude plane. Rebuild world instances only on rear-feed updates.
     if (view === 'overhead') this.updateWorld(state, 'rear');
-    else if (view === 'chase') this.flareVisuals.update(state);
+    else if (view === 'chase') this.flareVisuals.update(state, undefined, undefined, this.reducedMotion.matches);
     const forwardFogFar = this.fog.far;
     this.fog.far = FLIGHT_CAMERA.rearFar;
     this.hostileVisuals.setView(this.rearTarget.height);
@@ -866,9 +875,26 @@ export class FlightScene {
 
   drawSortieVfx(ctx: CanvasRenderingContext2D, state: StageState, mode: SortieVfxMode, nowMs: number): void {
     const boss = mode === 'flight' && state.boss?.hp ? this.projectAirframe(state, 'boss') : null;
-    this.sortieVfx.draw(ctx, state, point => this.project(point), (x, z) => this.world.height(x, z), boss,
+    const groundAt = (x: number, z: number) => this.world.height(x, z);
+    this.sortieVfx.draw(ctx, state, point => this.project(point), groundAt, boss,
       this.reducedMotion.matches, mode, nowMs,
-      (from, to) => clipProjectSortieSegment(this.camera, this.framing.width, this.framing.height, from, to));
+      (from, to) => clipProjectSortieSegment(this.camera, this.framing.width, this.framing.height, from, to),
+      !!this.framing.phone || this.renderQuality === 'low');
+    const rear = this.rearRect;
+    if (!state.run || mode !== 'flight' || !rear) return;
+    const width = rear.width * this.rearGlass.scale.x, height = rear.height * this.rearGlass.scale.y;
+    const left = rear.x + (rear.width - width) / 2, top = rear.y + (rear.height - height) / 2;
+    const crop = -this.rearTarget.texture.repeat.x;
+    ctx.clearRect(rear.x, rear.y, rear.width, rear.height);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left, top, width, height); ctx.clip();
+    this.sortieVfx.drawRear(ctx, state, point => {
+      const ndc = this.vector.set(point.x, point.alt, -point.z).project(this.rearCamera);
+      const u = (1 - ndc.x) / (2 * crop), v = (1 - ndc.y) / 2;
+      if (ndc.z < -1 || ndc.z > 1 || u < 0 || u > 1 || v < 0 || v > 1) return null;
+      return { x: left + u * width, y: top + v * height };
+    }, groundAt, this.reducedMotion.matches);
+    ctx.restore();
   }
 
   clearSortieVfx(): void { this.sortieVfx.clear(); this.wingVisuals.clear(); }
@@ -920,9 +946,17 @@ export class FlightScene {
   private drawWeaponEffects(state: StageState, view: StageState['view'] | 'rear', flat: boolean, links: number): void {
     const plane = flat ? OVERHEAD_EFFECT_PLANE_ALTITUDE : undefined;
     let rings = 0, columns = 0, drones = 0, aegisInnerRingCount = 0, aegisOuterRingCount = 0, aegisSupportCount = 0;
+    let aegisFrames = 0;
     if (state.run?.evolutions.pods) {
       const p = state.player;
       const centerAlt = plane ?? p.altitude, tint = 0x62edff;
+      const frame = this.weaponModels.get('aegis-halo');
+      if (frame) {
+        const diameter = AEGIS_INNER_RADIUS + AEGIS_OUTER_RADIUS;
+        const yaw = this.reducedMotion.matches ? 0 : state.tick * 0.018;
+        this.aegisFrame.geometry = frame;
+        this.write(this.aegisFrame, aegisFrames++, p.x, p.z, centerAlt, yaw, diameter, diameter, diameter);
+      }
       for (const boundary of AEGIS_VOLUME_OUTLINE.rings) {
         const alt = centerAlt + (flat ? 0 : boundary.alt);
         if (boundary.radius === AEGIS_INNER_RADIUS) {
@@ -939,13 +973,18 @@ export class FlightScene {
         }
       }
     }
+    const droneModel = state.orbitDrones.length ? this.weaponModels.get('orbit-drone') : undefined;
+    const collector = droneModel && state.run?.evolutions.drones;
+    this.defenseDrones.geometry = droneModel ?? this.dronePrimitive;
+    const droneSize = droneModel ? collector ? 6.4 : 5.4 : 1;
     for (const drone of state.orbitDrones) {
       if (drones === this.defenseDrones.instanceMatrix.count) break;
-      this.write(this.defenseDrones, drones++, drone.x, drone.z, plane ?? drone.alt, drone.yaw, 1, 1, 1, 0xffffff);
+      this.write(this.defenseDrones, drones++, drone.x, drone.z, plane ?? drone.alt, drone.yaw,
+        droneSize, droneSize, droneSize, collector ? 0xffc26f : 0xffffff);
     }
     for (const fx of state.weaponFx) {
       const left = fx.until - state.tick;
-      if (left <= 0) continue;
+      if (left <= 0 || (state.run && fx.kind === 'ground-fire')) continue;
       const { from, to } = fx;
       if (to) {
         if (links === WEAPON_LINK_LIMIT) continue;
@@ -1015,6 +1054,7 @@ export class FlightScene {
     upload(this.aegisInnerRings, aegisInnerRingCount);
     upload(this.aegisOuterRings, aegisOuterRingCount);
     upload(this.aegisSupports, aegisSupportCount);
+    upload(this.aegisFrame, aegisFrames);
     upload(this.flakColumns, columns);
   }
 
@@ -1025,18 +1065,25 @@ export class FlightScene {
     const trail = activeTrail(state);
     this.drawTrail(state, trail, flat, external);
     const fireTint = Math.floor(state.tick / 6) % 2 ? 0xff9564 : 0xffbf78;
+    const reduced = this.reducedMotion.matches;
 
     let shadows = 0, drones = 0, gnats = 0, rings = 0, marked = 0, trails = 0, chestMarkers = 0;
     if (chase && !this.surface) this.writeShadow(shadows++, p.x, p.z, 9.5, 8, p.yaw, p.altitude);
     for (const batch of this.airframes) batch.count = 0;
     for (const enemy of state.enemies) {
+      const stagger = state.run && this.feelEnabled && !reduced && !flat ? enemy.bombStagger : undefined;
+      let bank = flat ? 0 : enemy.bank;
+      if (stagger) {
+        const side = Math.cos(enemy.yaw) * stagger.x - Math.sin(enemy.yaw) * stagger.z;
+        bank += (side < 0 ? -0.48 : 0.48) * bombStaggerFlash(stagger, state.tick);
+      }
       if (enemy.kind === 'gnat') {
         if (gnats < state.swarmCap) {
           const livery = enemy.gnatVariant && GNAT_LIVERY[enemy.gnatVariant];
           const tint = (enemy.burnUntil ?? 0) > state.tick ? fireTint
             : livery ? livery.tints[flat ? enemy.band : 1] : flat ? GNAT_BAND_TINTS[enemy.band] : 0xffffff;
           this.write(this.gnats, gnats++, enemy.x, enemy.z, flat ? TOP_FLIGHT - 1 : enemy.alt,
-            enemy.yaw, livery?.width ?? 1, livery?.height ?? 1, livery?.length ?? 1, tint, flat ? 0 : enemy.bank);
+            enemy.yaw, livery?.width ?? 1, livery?.height ?? 1, livery?.length ?? 1, tint, bank);
         }
         continue;
       }
@@ -1047,7 +1094,7 @@ export class FlightScene {
       const paint = (enemy.burnUntil ?? 0) > state.tick ? fireTint : enemy.hitUntil > state.tick ? 0xffffc1 : warning ? 0xff9ab4
         : 0xffffff;
       const mesh = batch?.mesh ?? this.drones, index = batch ? batch.count++ : drones++;
-      this.write(mesh, index, enemy.x, enemy.z, flat ? TOP_FLIGHT : enemy.alt, enemy.yaw, 1, 1, 1, paint, flat ? 0 : enemy.bank);
+      this.write(mesh, index, enemy.x, enemy.z, flat ? TOP_FLIGHT : enemy.alt, enemy.yaw, 1, 1, 1, paint, bank);
       if (enemy.carrier) {
         const alt = flat ? TOP_FLIGHT + 10 : enemy.alt + 13;
         const gold = enemy.entry ? 0xe0be8a : 0xffe5a3;
@@ -1117,7 +1164,7 @@ export class FlightScene {
     }
     upload(this.chestMarkers, chestMarkers);
 
-    let bullets = 0, weaponLinks = 0;
+    let bullets = 0, seekers = 0, flakShells = 0, weaponLinks = 0;
     const eye = view === 'cockpit' ? this.cockpit.position : null;
     const trailCap = this.feelEnabled ? trailBudget(!!this.framing.phone, this.renderQuality === 'low', this.reducedMotion.matches) : 0;
     this.projectileTrail.advance(state.shots, state.tick, state.run?.weaponLevels.twin ?? 1, trailCap > 0);
@@ -1153,8 +1200,19 @@ export class FlightScene {
         : style?.[2] ?? (reversal ? 0xbaffff : strafe ? 0xffb45c : shot.kind === 'pods'
           ? shot.pierce ? 0x7cdfff : 0x73ffb4
           : shot.pierce ? 0xffb65d : 0xf6ffad);
-      this.write(this.bullets, bullets++, shot.x, shot.z, flat ? TOP_FLIGHT + 2 : shot.alt, yaw,
-        width, width, length, tint, 0, pitch);
+      const alt = flat ? TOP_FLIGHT + 2 : shot.alt;
+      const model = shot.kind === 'seeker' ? this.weaponModels.get('seeker-missile')
+        : shot.kind === 'flak-shell' ? this.weaponModels.get('flak-shell') : undefined;
+      if (model && shot.kind === 'seeker') {
+        this.seekers.geometry = model;
+        this.write(this.seekers, seekers++, shot.x, shot.z, alt, yaw, length, length, length,
+          shot.rack ? 0xffa8d2 : 0xffffff, 0, pitch);
+      } else if (model && shot.kind === 'flak-shell') {
+        const span = shot.skybreaker ? length * 1.35 : length;
+        this.flakShells.geometry = model;
+        this.write(this.flakShells, flakShells++, shot.x, shot.z, alt, yaw, span, span, span,
+          shot.skybreaker ? 0xffdd95 : 0xffffff, 0, pitch);
+      } else this.write(this.bullets, bullets++, shot.x, shot.z, alt, yaw, width, width, length, tint, 0, pitch);
       if (shot.kind === 'seeker' && (!shot.rack || !trailCap) && weaponLinks < WEAPON_LINK_LIMIT) {
         const tail = 8 / Math.max(1, Math.hypot(shot.vx, shot.vz, vy));
         this.write(this.weaponLinks, weaponLinks++, shot.x - shot.vx * tail, shot.z - shot.vz * tail,
@@ -1162,6 +1220,8 @@ export class FlightScene {
       }
     }
     upload(this.bullets, bullets);
+    upload(this.seekers, seekers);
+    upload(this.flakShells, flakShells);
     this.drawWeaponEffects(state, view, flat, weaponLinks);
 
     let mines = 0;
@@ -1172,17 +1232,25 @@ export class FlightScene {
     upload(this.mines, mines);
 
     let sparks = 0, blasts = 0;
-    let bombs = 0;
+    let bombs = 0, bombModels = 0;
     for (const bomb of state.rearBombs) {
-      if (bombs === BOMB_VISUAL_LIMIT) break;
+      if (bombs + bombModels === BOMB_VISUAL_LIMIT) break;
       const yaw = Math.atan2(bomb.vx, bomb.vz), age = state.tick - bomb.born;
-      this.write(this.bombs, bombs++, bomb.x, bomb.z, flat ? TOP_FLIGHT + 4 : bomb.alt, yaw, 3.7, 3.7, 5.4,
+      const alt = flat ? TOP_FLIGHT + 4 : bomb.alt;
+      const model = bomb.weapon === 'bomb-bay' ? this.weaponModels.get('bomb') : undefined;
+      if (model) {
+        const span = bomb.carpet ? 6.2 : 5.4;
+        this.bombModels.geometry = model;
+        this.write(this.bombModels, bombModels++, bomb.x, bomb.z, alt, yaw, span, span, span,
+          bomb.carpet ? 0xffed99 : 0xffffff, age * 0.07);
+      } else this.write(this.bombs, bombs++, bomb.x, bomb.z, alt, yaw, 3.7, 3.7, 5.4,
         bomb.carpet ? 0xffed99 : bomb.weapon === 'bomb-bay' ? 0xfac186 : 0xff91a8, age * 0.07);
       if (age > 0 && sparks < 240) {
         this.write(this.sparks, sparks++, bomb.x, bomb.z, flat ? TOP_FLIGHT + 4 : bomb.alt + 3.5, yaw, 1, 2, 1, 0xffb957);
       }
     }
     upload(this.bombs, bombs);
+    upload(this.bombModels, bombModels);
     const batchedGnats = batchBursts(state.effects, effect => gnatBursts.has(effect), this.gnatBatch);
     if (batchedGnats && state.run) {
       let shown = 0;
@@ -1214,8 +1282,20 @@ export class FlightScene {
             Math.atan2(effect.vx, effect.vz), scale + 0.35, scale + 0.2, 10 + scale * 6, effect.delta > 0 ? 0x8e93ad : 0xb48b79);
         }
       } else if (effect.kind === 'bomb-blast' && blasts < BOMB_VISUAL_LIMIT) {
-        const radius = 5 + (1 - effect.life / 0.8) * ((effect.radius ?? BOMB_BLAST_RADIUS) - 5);
-        this.write(this.blast, blasts++, effect.x, effect.z, flat ? TOP_FLIGHT + 6 : effect.alt, 0, radius, 1, radius);
+        const alt = flat ? TOP_FLIGHT + 6 : effect.alt;
+        if (state.run && this.feelEnabled) {
+          const heavy = (effect.staggerTicks ?? 0) >= REAR_ORDNANCE.bomb.shockwave.ticks;
+          const age = Math.max(0, 0.8 - effect.life), lifetime = heavy ? 0.42 : 0.32;
+          if (age >= lifetime) continue;
+          const travel = reduced ? 1 : Math.min(1, age / (heavy ? 0.18 : 0.15));
+          const radius = bombClearRadius(effect) * (1 - 0.76 * (1 - travel) ** 2);
+          const dust = reduced ? 0.72 : clamp(age / lifetime, 0, 1);
+          const tint = this.color.setHex(heavy ? 0xfff9ec : 0xe4d8cb).lerp(this.blastDust, dust).getHex();
+          this.write(this.blast, blasts++, effect.x, effect.z, alt, 0, radius, heavy ? 1.65 : 1, radius, tint);
+        } else {
+          const radius = 5 + (1 - effect.life / 0.8) * ((effect.radius ?? BOMB_BLAST_RADIUS) - 5);
+          this.write(this.blast, blasts++, effect.x, effect.z, alt, 0, radius, 1, radius, 0xffb957);
+        }
       } else if (effect.kind === 'flak' && rings < FLAK_RING_LIMIT) {
         const radius = FLAK_RADIUS * (1.1 - 0.3 * effect.life / FLAK_LIFE);
         this.write(this.flak, rings++, effect.x, effect.z, flat ? TOP_FLIGHT + 6 : effect.alt, 0, radius, 3.2, radius, 0xff9ec0);
@@ -1240,7 +1320,8 @@ export class FlightScene {
     upload(this.sparks, sparks);
     upload(this.blast, blasts);
     upload(this.flak, rings);
-    this.flareVisuals.update(state, flat ? TOP_FLIGHT + 7 : undefined, chase ? this.chase : undefined);
+    this.flareVisuals.update(state, flat ? TOP_FLIGHT + 7 : undefined, chase ? this.chase : undefined,
+      this.reducedMotion.matches);
   }
 
   private noteBlasts(state: StageState): void {

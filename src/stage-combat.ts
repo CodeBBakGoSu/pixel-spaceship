@@ -18,7 +18,7 @@ import { HOSTILE_SHOT_LIMIT, PLAYER_PROJECTILES, PLAYER_SHOT_LIMIT, REAR_ORDNANC
   SURVIVOR_BOLT_DAMAGE, SURVIVOR_COLLISION_DAMAGE, SURVIVOR_GRIT, SURVIVOR_PHASE_TEMPO, WEAPON_PROJECTILE_LIMITS } from './data/run-balance.ts';
 import { SURVIVOR_ENEMY_STATS, survivorPhaseDamage } from './enemy-kinds.ts';
 import { TWIN_VOLLEYS, WEAPONS, type WeaponId } from './data/items.ts';
-import { interceptSeconds, playerFlightVelocity } from './hostile-aim.ts';
+import { interceptSeconds, playerFlightVelocity, targetFlightVelocity, type TargetMotion } from './hostile-aim.ts';
 import { emitWeaponFire, type CombatEvents } from './hostile-events.ts';
 import { advanceEchoDeadlines, buffTuning, criticalDamage, familyBonus, hitWindow, targetCaptureAngleScale, weaponCooldown, weaponDamage } from './loadout.ts';
 import { nearestBand } from './maneuvers.ts';
@@ -43,7 +43,7 @@ export const SHOT_LIMIT = 192;
 export const MINE_LIMIT = 16;
 export { BODY_RADIUS, FLAK_RADIUS, HOSTILE_HIT_RADIUS, MINE_RADIUS } from './data/hostile-fire.ts';
 export const FLAK_LIFE = 0.65;
-export const BOMB_BLAST_RADIUS = WEAPONS['bomb-bay'].tuning.radius[0];
+export const BOMB_BLAST_RADIUS = scaleTravel(23);
 export const FLARE_LIFE_TICKS = 120;
 export const FLARE_GRAVITY = scaleClimb(14);
 export const REAR_GLIMPSE_TICKS = 84;
@@ -272,17 +272,29 @@ export function fireAceSalvo(state: StageState, ace: Ace, kind: 'gun' | 'missile
   }
 }
 
-function steerAceMissile(state: StageState, shot: Shot, player: Position): void {
+function steerAceMissile(state: StageState, shot: Shot, player: Position): Flare | undefined {
+  let decoy: Flare | undefined;
+  if (state.run) {
+    let nearest: number = REAR_ORDNANCE.flare.decoyRange ** 2;
+    for (const flare of state.flares) {
+      if (state.tick - flare.born >= (flare.lifeTicks ?? FLARE_LIFE_TICKS)) continue;
+      const distance = distanceSquared3d(shot, flare);
+      if (distance >= nearest) continue;
+      decoy = flare;
+      nearest = distance;
+    }
+  }
+  const target = decoy ?? player;
   const yaw = Math.atan2(shot.vx, shot.vz);
   let horizontalSpeed = Math.hypot(shot.vx, shot.vz);
   const turn = (state.run ? ACE.survivors.missileTurnRate : ACE.missile.turnRate) * STEP;
-  let dx = player.x - shot.x, dz = player.z - shot.z;
+  let dx = target.x - shot.x, dz = target.z - shot.z;
   if (state.run) {
     // Pursuit of the current position would turn a correctly led missile behind a steady pilot.
-    const velocity = playerFlightVelocity(state);
+    const velocity = decoy ? { x: decoy.vx, z: decoy.vz, alt: decoy.vy } : playerFlightVelocity(state);
     const verticalSpeed = shot.vy ?? 0;
     const speed = Math.hypot(horizontalSpeed, verticalSpeed);
-    let dy = player.alt - shot.alt;
+    let dy = target.alt - shot.alt;
     const travel = interceptSeconds(dx, dz, dy, velocity.x, velocity.z, speed, velocity.alt);
     if (travel <= shot.life) {
       dx += velocity.x * travel;
@@ -299,13 +311,14 @@ function steerAceMissile(state: StageState, shot: Shot, player: Position): void 
   const steering = yaw + clamp(angleTo(yaw, dx, dz), -turn, turn);
   shot.vx = Math.sin(steering) * horizontalSpeed;
   shot.vz = Math.cos(steering) * horizontalSpeed;
+  return decoy;
 }
 
-type Aim = Position & { vx?: number; vz?: number; id: number; kind?: string };
+type Aim = Position & TargetMotion & { id: number };
 
-function friendlyInterceptTime(origin: Position, target: Aim, projectileSpeed: number): number {
+function friendlyInterceptTime(origin: Position, target: Aim, velocity: Point, projectileSpeed: number): number {
   const dx = target.x - origin.x, dy = target.alt - origin.alt, dz = target.z - origin.z;
-  const vx = target.vx ?? 0, vz = target.vz ?? 0;
+  const { x: vx, z: vz } = velocity;
   const a = vx * vx + vz * vz - projectileSpeed * projectileSpeed;
   const b = 2 * (dx * vx + dz * vz);
   const c = dx * dx + dy * dy + dz * dz;
@@ -321,6 +334,7 @@ function fireFriendly(
 ): void {
   const p = state.player;
   const forwardX = Math.sin(p.yaw), forwardZ = Math.cos(p.yaw);
+  const velocity = target ? targetFlightVelocity(state, target) : { x: 0, z: 0 };
   const horizontalDistance = target ? Math.hypot(target.x - p.x, target.z - p.z) : 0;
   const verticalDistance = target && (state.run || isGroundAa(target)) ? target.alt - p.altitude : 0;
   const distance = state.run && target ? Math.hypot(horizontalDistance, verticalDistance) : horizontalDistance;
@@ -347,9 +361,9 @@ function fireFriendly(
     const z = p.z + forwardZ * muzzle - forwardX * side;
     const aimOrigin = { x: fanned ? p.x + forwardX * muzzle : x, z: fanned ? p.z + forwardZ * muzzle : z,
       alt: p.altitude };
-    const intercept = state.run && target ? friendlyInterceptTime(aimOrigin, target, BOLT_SPEED) : lead;
-    const aimX = target ? target.x + (target.vx ?? 0) * intercept - aimOrigin.x : 0;
-    const aimZ = target ? target.z + (target.vz ?? 0) * intercept - aimOrigin.z : 0;
+    const intercept = state.run && target ? friendlyInterceptTime(aimOrigin, target, velocity, BOLT_SPEED) : lead;
+    const aimX = target ? target.x + velocity.x * intercept - aimOrigin.x : 0;
+    const aimZ = target ? target.z + velocity.z * intercept - aimOrigin.z : 0;
     const aimDistance = state.run && target ? Math.hypot(aimX, verticalDistance, aimZ) : distance;
     const vy = target && (state.run || isGroundAa(target)) && intercept > 0 ? verticalDistance / intercept : 0;
     const horizontalSpeed = state.run && target && aimDistance > 0
@@ -614,19 +628,27 @@ function blast(state: StageState, bomb: RearBomb): void {
   const familyScale = bomb.weapon ? familyBonus(state, bomb.weapon)?.radiusScale ?? 1 : 1;
   const radius = (bomb.radius ?? BOMB_BLAST_RADIUS) * (buffTuning(state, 'ordnance-rack')?.radiusScale ?? 1) * familyScale;
   const damage = bomb.damage ?? (state.run ? weaponDamage(state, 'bomb-bay', WEAPONS['bomb-bay'].tuning.damage) : 4);
-  const clearRadius = Math.max(REAR_ORDNANCE.bomb.clearRadius, radius);
+  const tuning = REAR_ORDNANCE.bomb;
+  const clearRadius = Math.max(tuning.clearRadius, radius * (state.run ? tuning.clearScale : 1));
+  const stagger = state.run ? bomb.shockwave ? tuning.shockwave : tuning.stagger : null;
   const window = hitWindow(state);
   const belowLaunchBand = (target: Position): boolean => target.alt <= (bomb.ceiling ?? Infinity);
   const inside = (target: Position, reach = radius): boolean => state.run
     ? distanceSquared3d(target, bomb) <= reach * reach
     : belowLaunchBand(target) && nearBomb(bomb, target, reach) && inBand(target.alt, bomb.alt, window);
-  state.effects.push({ kind: 'bomb-blast', x: bomb.x, z: bomb.z, alt: bomb.alt, life: 0.8, radius });
+  state.effects.push({ kind: 'bomb-blast', x: bomb.x, z: bomb.z, alt: bomb.alt, life: 0.8, radius,
+    ...(stagger ? { clearRadius, staggerTicks: stagger.ticks } : {}) });
   showRearImpact(state, 'bomb', bomb);
   state.shots = state.shots.filter(shot => shot.kind !== 'hostile' || !inside(shot, clearRadius));
   state.enemyMines = state.enemyMines.filter(mine => !inside(mine, clearRadius));
   for (const enemy of state.enemies) {
     if (enemy.hp && !enemy.entry && inside(enemy)) {
       hurtEnemy(state, enemy, damage, rearWeaponCredit(state, enemy, 'bomb-bay'));
+      if (stagger && enemy.hp && !enemy.sortieBoss) {
+        const yaw = Math.atan2(enemy.x - bomb.x, enemy.z - bomb.z);
+        enemy.bombStagger = { x: Math.sin(yaw) * stagger.speed, z: Math.cos(yaw) * stagger.speed,
+          until: Math.max(enemy.bombStagger?.until ?? 0, state.tick + stagger.ticks) };
+      }
     }
   }
   const ace = activeAce(state);
@@ -742,7 +764,8 @@ function steerFirebird(state: StageState, flare: Flare, ace: Ace | null): boolea
   }
   if (!aim) return false;
   const lead = Math.min(0.65, Math.sqrt(best) / tuning.speed);
-  const dx = aim.x + aim.vx * lead - flare.x, dz = aim.z + aim.vz * lead - flare.z;
+  const velocity = targetFlightVelocity(state, aim);
+  const dx = aim.x + velocity.x * lead - flare.x, dz = aim.z + velocity.z * lead - flare.z;
   const heading = Math.atan2(flare.vx, flare.vz);
   const yaw = heading + clamp(angleTo(heading, dx, dz), -tuning.turnRate * STEP, tuning.turnRate * STEP);
   flare.vx = Math.sin(yaw) * tuning.speed;
@@ -765,8 +788,14 @@ export function advanceFlares(state: StageState, ground: Ground): void {
   let alive = 0;
   const window = hitWindow(state);
   for (const flare of state.flares) {
-    if (state.tick - flare.born >= (flare.lifeTicks ?? FLARE_LIFE_TICKS)) continue;
-    if (!flare.phoenix || !steerFirebird(state, flare, ace && !ace.entry ? ace : null)) flare.vy -= FLARE_GRAVITY * STEP;
+    const age = state.tick - flare.born;
+    if (age >= (flare.lifeTicks ?? FLARE_LIFE_TICKS)) continue;
+    if (state.run && !flare.phoenix && age >= REAR_ORDNANCE.flare.settleTicks) {
+      flare.vx = flare.vz = flare.vy = 0;
+      flare.settled = true;
+    } else if (!flare.phoenix || !steerFirebird(state, flare, ace && !ace.entry ? ace : null)) {
+      flare.vy -= FLARE_GRAVITY * STEP;
+    }
     const dx = flare.vx * STEP, dz = flare.vz * STEP, dy = flare.vy * STEP;
     const terrain = groundImpact(flare, dx, dz, ground, dy);
 
@@ -781,11 +810,11 @@ export function advanceFlares(state: StageState, ground: Ground): void {
       }
     }
     if (ace && aceVulnerable(ace) && altitudeImpactTime(state, flare, dx, dz, dy, ace, ACE.hitRadius, window) < first) {
-      hurtAce(state, ace, flare.damage ?? phoenixDamage(state), flare.weapon ?? 'phoenix');
+      if (!state.run) hurtAce(state, ace, flare.damage ?? phoenixDamage(state), flare.weapon ?? 'phoenix');
       ignite(state, ace, ACE.burnInterval, flare);
     } else if (hit) {
       const credit = rearWeaponCredit(state, hit, 'phoenix');
-      hurtEnemy(state, hit, flare.damage ?? phoenixDamage(state), credit);
+      if (!state.run) hurtEnemy(state, hit, flare.damage ?? phoenixDamage(state), credit);
       ignite(state, hit, FLARE_BURN_INTERVAL, flare, credit);
     } else if (terrain === Infinity) {
       flare.x += dx;
@@ -823,23 +852,6 @@ export function advanceEnemyHazards(state: StageState, ground: Ground, events?: 
 }
 
 export function advanceRearBombs(state: StageState, ground: Ground): void {
-  for (const fx of state.weaponFx) {
-    if (fx.kind !== 'ground-fire' || state.tick >= fx.until || !fx.hits || !fx.damage || !fx.radius) continue;
-    const within = (target: Position) => state.run
-      ? distanceSquared3d(target, fx.from) <= fx.radius! ** 2
-      : target.alt <= (fx.ceiling ?? Infinity) && inBand(target.alt, fx.from.alt, hitWindow(state))
-        && Math.hypot(target.x - fx.from.x, target.z - fx.from.z) <= fx.radius!;
-    for (const enemy of state.enemies) {
-      if (!enemy.hp || enemy.entry || fx.hits.includes(enemy.id) || !within(enemy)) continue;
-      fx.hits.push(enemy.id);
-      hurtEnemy(state, enemy, fx.damage, rearWeaponCredit(state, enemy, 'bomb-bay'));
-    }
-    const ace = activeAce(state);
-    if (ace && aceVulnerable(ace) && !fx.hits.includes(ace.id) && within(ace)) {
-      fx.hits.push(ace.id);
-      hurtAce(state, ace, fx.damage, 'bomb-bay', aceAreaContact(state, ace, within));
-    }
-  }
   if (!state.rearBombs.length) return;
   state.rearBombs = state.rearBombs.filter(bomb => {
     const age = state.tick - bomb.born;
@@ -856,14 +868,6 @@ export function advanceRearBombs(state: StageState, ground: Ground): void {
     if (bomb.alt > impactHeight && !state.enemies.some(enemy => enemy.hp && !enemy.entry && close(enemy))
       && !(ace && aceVulnerable(ace) && close(ace))) return true;
     blast(state, bomb);
-    if (bomb.groundFire) {
-      const tuning = WEAPONS['bomb-bay'].tuning;
-      const radius = bomb.radius! * (familyBonus(state, 'bomb-bay')?.radiusScale ?? 1)
-        * (buffTuning(state, 'ordnance-rack')?.radiusScale ?? 1);
-      state.weaponFx.push({ kind: 'ground-fire', from: { x: bomb.x, z: bomb.z, alt: impactHeight },
-        radius, ceiling: bomb.ceiling, until: state.tick + tuning.fireTicks,
-        damage: bomb.damage! * tuning.fireDamageScale, hits: [] });
-    }
     return false;
   });
 }
@@ -883,30 +887,23 @@ export function advanceAutoOrdnance(state: StageState, reversed: boolean, events
   }
   const bay = run.weaponLevels['bomb-bay'] ?? 0;
   if (!bay) return;
+  if (state.tick < (state.weaponFireAt['bomb-bay'] ?? 0)) return;
   const carpet = !!run.evolutions['bomb-bay'];
-  if (carpet) state.nextBayDrop = null;
-  const followUp = state.nextBayDrop !== null && state.tick >= state.nextBayDrop;
-  if (!followUp && state.tick < (state.weaponFireAt['bomb-bay'] ?? 0)) return;
   const tuning = WEAPONS['bomb-bay'].tuning;
-  const { count, spacing } = CLOSE_EVOLUTIONS.carpet;
+  const { count, spacing, damageScale } = CLOSE_EVOLUTIONS.carpet;
   if (carpet && state.rearBombs.filter(bomb => bomb.weapon === 'bomb-bay').length > count) return;
-  const { x, z, altitude: alt, yaw, skim } = state.player;
-  // From SKIM the launch band sits only a few metres above ground turrets.
-  const ceiling = state.run ? Infinity
-    : alt - (skim ? SKIM.minClearance - SKIM.turretHeight : (BANDS[1] - BANDS[0]) / 2);
+  const { x, z, altitude: alt, yaw } = state.player;
   const bombs = carpet ? count : 1;
   const dx = carpet ? Math.sin(yaw) * spacing : 0, dz = carpet ? Math.cos(yaw) * spacing : 0;
-  const damage = weaponDamage(state, 'bomb-bay', tuning.damage);
+  const damage = weaponDamage(state, 'bomb-bay', tuning.damage) * (carpet ? damageScale : 1);
   for (let i = 0; i < bombs; i++) {
     state.rearBombs.push({ x: x - dx * i, z: z - dz * i, alt, vx: 0, vz: 0, born: state.tick, weapon: 'bomb-bay',
-      radius: tuning.radius[bay - 1], damage, ceiling,
-      ...(carpet ? { carpet: true } : bay >= tuning.fireAt ? { groundFire: true } : {}) });
+      radius: tuning.radius[bay - 1], damage, ...(carpet ? { carpet: true } : {}),
+      ...(bay >= tuning.shockwaveAt ? { shockwave: true } : {}) });
   }
   state.metrics.bombsDropped += bombs;
   showRearLaunch(state, 'bomb');
-  if (!followUp) state.weaponFireAt['bomb-bay'] = state.tick + weaponCooldown(state, 'bomb-bay', tuning.cooldownTicks);
-  state.bayDropsLeft = carpet ? 0 : Math.max(0, (followUp ? state.bayDropsLeft ?? 1 : tuning.volley[bay - 1]) - 1);
-  state.nextBayDrop = state.bayDropsLeft ? state.tick + tuning.followUpTicks : null;
+  state.weaponFireAt['bomb-bay'] = state.tick + weaponCooldown(state, 'bomb-bay', tuning.cooldownTicks);
   emitWeaponFire(state, events, 'bomb-bay');
 }
 
@@ -1153,18 +1150,26 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
       advanceRangedShot(state, shot, ground);
       continue;
     }
-    if (shot.kind === 'hostile' && shot.hostileKind === 'ace-missile') steerAceMissile(state, shot, player);
+    let decoy: Flare | undefined;
+    if (shot.kind === 'hostile' && shot.hostileKind === 'ace-missile') {
+      decoy = steerAceMissile(state, shot, player);
+      if (decoy) shot.decoyed = true;
+      else if (shot.decoyed) delete shot.decoyed;
+    }
     const dx = shot.vx * STEP, dz = shot.vz * STEP;
     const dy = (shot.vy ?? 0) * STEP;
     const terrain = groundImpact(shot, dx, dz, ground, dy);
     if (shot.kind === 'hostile') {
+      const decoyHit = decoy ? impactTime3d(shot, dx, dz, dy, decoy, FLARE_HIT_RADIUS) : Infinity;
+      const blocked = Math.min(terrain, decoyHit);
       const parry = parryActive && state.hull > 0 && (state.run || inBand(shot.alt, player.alt));
       const dangerous = !parry && hostileCanHit(shot.alt, state);
       const playerHit = parry || dangerous ? state.run ? impactTime3d(shot, dx, dz, dy, player, HOSTILE_HIT_RADIUS)
         : impactTime(shot, dx, dz, player, HOSTILE_HIT_RADIUS) : Infinity;
       const interception = aegis ? aegisInterceptTime(state, shot, dx, dz, dy, player, weaponWindow) : Infinity;
-      const first = Math.min(terrain, playerHit);
-      let stopped = terrain;
+      const first = Math.min(blocked, playerHit);
+      let stopped = blocked;
+      let flareContact = false;
       if (interception < first) {
         state.effects.push({ kind: 'hit', x: shot.x + dx * interception, z: shot.z + dz * interception, alt: shot.alt, life: 0.16 });
         shot.life = 0;
@@ -1183,7 +1188,7 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
           shot.life = 0;
           stopped = droneHit;
           emitWeaponFire(state, events, 'drones');
-        } else if (playerHit < terrain) {
+        } else if (playerHit < blocked) {
           if (parry) {
             const x = shot.x + dx * playerHit, z = shot.z + dz * playerHit;
             // Keep the nearby reward at the front of the salvage pool so it is collected even at the pickup cap.
@@ -1206,8 +1211,11 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
           }
           shot.life = 0;
           stopped = playerHit;
+        } else if (decoyHit < terrain) {
+          shot.life = 0;
+          flareContact = true;
         } else if (dangerous && (events?.graze || shot.sourceId !== undefined)) {
-          if (reportGraze(state, shot, player, dx, dy, dz, terrain, events?.graze) && shot.sourceId !== undefined) {
+          if (reportGraze(state, shot, player, dx, dy, dz, blocked, events?.graze) && shot.sourceId !== undefined) {
             shot.counterClaimed = true;
             const source = state.boss?.id === shot.sourceId ? state.boss : state.enemies.find(e => e.id === shot.sourceId);
             if (source) openWingCounter(state, source, source.kind === 'ace' ? 165 : 100, events);
@@ -1216,7 +1224,9 @@ export function advanceShots(state: StageState, ground: Ground, events?: CombatE
       }
       if (events?.impact && (stopped < Infinity || shot.life <= STEP)) {
         const at = Math.min(1, stopped);
-        events.impact(shot, shot.x + dx * at, shot.z + dz * at, shot.alt);
+        const x = shot.x + dx * at, z = shot.z + dz * at;
+        if (flareContact) events.impact(shot, x, z, shot.alt + dy * at, 'flare-decoy');
+        else events.impact(shot, x, z, shot.alt);
       }
     } else if (shot.reversal || shot.pierce) {
       if (advancePiercingShot(state, shot, (shot.reversal ?? shot.pierce)!, dx, dz, terrain, weaponWindow, dy)) resolved.add(shot.volley);

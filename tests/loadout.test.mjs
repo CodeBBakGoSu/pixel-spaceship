@@ -10,6 +10,7 @@ import { advanceSupportWeapons } from '../src/support-weapons.ts';
 import { weaponCooldown, weaponDamage } from '../src/loadout.ts';
 import { DRAFT_RULES, WEAPONS } from '../src/data/items.ts';
 import { STARTER_BUFFS, STARTER_WEAPONS } from '../src/data/meta.ts';
+import { REAR_ORDNANCE } from '../src/data/run-balance.ts';
 import { scaleTravel } from '../src/data/speed.ts';
 import { runStats, runXpCost } from '../src/progression.ts';
 
@@ -278,7 +279,7 @@ test('Flare Bay shortens the equipped Phoenix cooldown and extends its burn', ()
   state.run.buffLevels['flare-bay'] = 3;
   state.run.weaponLevels.phoenix = 1;
   advanceAutoOrdnance(state, false);
-  assert.equal(state.weaponFireAt.phoenix - state.tick, 156);
+  assert.equal(state.weaponFireAt.phoenix - state.tick, Math.round(WEAPONS.phoenix.tuning.cooldownTicks * 0.65));
   const [flare] = state.flares;
   const enemy = makeEnemy(state, flare.x, flare.z, 1, 'interceptor', 0);
   state.enemies = [enemy];
@@ -292,7 +293,7 @@ test('Ordnance Rack shortens the Bomb Bay cooldown and expands its blast', () =>
   state.run.buffLevels['ordnance-rack'] = 3;
   state.run.weaponLevels['bomb-bay'] = 1;
   advanceAutoOrdnance(state, false);
-  assert.equal(state.weaponFireAt['bomb-bay'] - state.tick, 234);
+  assert.equal(state.weaponFireAt['bomb-bay'] - state.tick, Math.round(WEAPONS['bomb-bay'].tuning.cooldownTicks * 0.65));
   const bomb = state.rearBombs[0];
   bomb.alt = 75;
   const trigger = makeEnemy(state, bomb.x, bomb.z, 0, 'patrol', 0);
@@ -392,28 +393,74 @@ test('Phoenix Flares drop three automatic flares with spreading fire', () => {
   advanceAutoOrdnance(state, false);
   assert.equal(state.flares.length, 3);
   assert.equal(state.flares[1].lifeTicks, 180);
-  const { x, z } = state.flares[1];
+  const { x, z, alt } = state.flares[1];
   const first = makeEnemy(state, x, z, 1, 'interceptor', 0);
   const initialHp = first.hp;
   const neighbor = makeEnemy(state, x + 9, z, 1, 'interceptor', 0);
   const above = makeEnemy(state, x, z, 2, 'interceptor', 0);
   state.enemies = [first, neighbor, above];
   advanceFlares(state, ground);
-  assert.ok(first.hp < initialHp);
+  assert.equal(first.hp, initialHp);
+  assert.ok(first.burnNextAt > state.tick);
   assert.equal(neighbor.burnUntil, first.burnUntil);
   assert.equal(above.burnUntil, undefined);
+  assert.ok(state.weaponFx.some(fx => fx.kind === 'flare-spread' && Math.abs(fx.from.alt - alt) <= 1));
+  state.tick = first.burnNextAt;
+  advanceFlares(state, ground);
+  assert.ok(first.hp < initialHp);
 });
 
-test('Bomb Bay double-drops at level three and detonates within its bounded 3D proximity volume', () => {
+test('Phoenix flares settle, spread burn at level one, and divert only live homing shots', () => {
+  const state = start();
+  state.run.weaponLevels.phoenix = 1;
+  const p = state.player;
+  advanceAutoOrdnance(state, false);
+  const [flare] = state.flares;
+  for (; state.tick <= REAR_ORDNANCE.flare.settleTicks; state.tick++) advanceFlares(state, ground);
+  assert.equal(flare.settled, true);
+  const { x, z, alt } = flare;
+  advanceFlares(state, ground);
+  assert.deepEqual([flare.x, flare.z, flare.alt], [x, z, alt]);
+
+  const bolt = { kind: 'hostile', x: x - 8, z: z - 35, alt, vx: 0, vz: 60, life: 2,
+    damage: 10, volley: 0, nearMiss: false, lockId: null };
+  const missile = { ...bolt, hostileKind: 'ace-missile' };
+  state.shots.push(missile, bolt);
+  advanceShots(state, ground);
+  assert.equal(missile.decoyed, true);
+  assert.ok(missile.vx > 0);
+  assert.equal(bolt.decoyed, undefined);
+  assert.equal(bolt.vx, 0);
+  Object.assign(missile, { x, z, alt });
+  advanceShots(state, ground);
+  assert.ok(!state.shots.includes(missile));
+  assert.equal(state.flares[0], flare);
+
+  const hit = Object.assign(makeEnemy(state, x, z, 1), { alt });
+  const neighbor = Object.assign(makeEnemy(state, x + 5.5, z, 1), { alt });
+  state.enemies.push(hit, neighbor);
+  advanceFlares(state, ground);
+  assert.ok(hit.burnUntil > state.tick);
+  assert.equal(hit.burnUntil, neighbor.burnUntil);
+  assert.equal(state.flares.length, 0);
+
+  state.flares.push({ ...flare, born: state.tick - flare.lifeTicks });
+  const expired = { ...bolt, x: p.x, z: z - 35, hostileKind: 'ace-missile' };
+  state.shots.push(expired);
+  advanceShots(state, ground);
+  assert.equal(expired.decoyed, undefined);
+});
+
+test('Bomb Bay drops one bomb at level three and detonates within its bounded 3D proximity volume', () => {
   const state = start();
   state.tick = 40;
   state.player.altitude = 180;
   state.run.weaponLevels['bomb-bay'] = 3;
   advanceAutoOrdnance(state, false);
-  state.tick = state.nextBayDrop;
+  state.tick += 12;
   advanceAutoOrdnance(state, false);
-  assert.equal(state.metrics.bombsDropped, 2);
-  assert.equal(state.rearBombs.length, 2);
+  assert.equal(state.metrics.bombsDropped, 1);
+  assert.equal(state.rearBombs.length, 1);
   assert.ok(state.rearBombs.every(bomb => bomb.weapon === 'bomb-bay'));
   const [bomb] = state.rearBombs;
   const low = makeEnemy(state, bomb.x, bomb.z, 1, 'interceptor', 0);
@@ -424,7 +471,7 @@ test('Bomb Bay double-drops at level three and detonates within its bounded 3D p
   state.enemies = [low, high];
   advanceRearBombs(state, ground);
   assert.equal(high.hp, initialHp);
-  assert.equal(state.rearBombs.length, 2, 'the launcher cannot pre-detonate in its own band');
+  assert.equal(state.rearBombs.length, 1, 'neither target is close enough to trigger the bomb');
   state.tick += 60;
   bomb.alt = 125;
   advanceRearBombs(state, ground);

@@ -8,7 +8,7 @@ import { SPAWN_WORLD } from './data/world.ts';
 import { ROSTER } from './data/roster.ts';
 import { scaleTravel } from './data/speed.ts';
 import { planFlyIn, sampleFlyIn, WAVE_FLY_IN_TICKS } from './fly-in.ts';
-import { interceptSeconds, playerFlightVelocity } from './hostile-aim.ts';
+import { interceptSeconds, ionSpeedScale, playerFlightVelocity } from './hostile-aim.ts';
 import { rollBoltImmune } from './roll.ts';
 import { advanceAfterimage, advanceElectrode, openWingCounter } from './wing-combat.ts';
 import { bomberMuzzle } from './wing-hardpoints.ts';
@@ -1037,11 +1037,12 @@ function stayWithBomber(state: StageState, enemy: Enemy, ground: Ground): boolea
   return true;
 }
 
-function advancePosition(enemy: Enemy, ground: Ground): void {
-  const x = enemy.x + enemy.vx * STEP, z = enemy.z + enemy.vz * STEP;
+function advancePosition(state: StageState, enemy: Enemy, ground: Ground, impulse?: Point): void {
+  const step = STEP * (impulse ? 1 : ionSpeedScale(state, enemy));
+  const x = enemy.x + (impulse?.x ?? enemy.vx) * step, z = enemy.z + (impulse?.z ?? enemy.vz) * step;
   const floor = ground(x, z);
-  if (!clearAt(enemy, floor)) {
-    enemy.vx = enemy.vz = 0;
+  if (enemy.kind === 'gnat' ? floor + GNAT.clearance > enemy.alt : !clearAt(enemy, floor)) {
+    if (!impulse) enemy.vx = enemy.vz = 0;
     return;
   }
   enemy.x = x;
@@ -1068,7 +1069,8 @@ function advanceGnat(state: StageState, enemy: Enemy, ground: Ground): void {
     enemy.vz = (state.player.vz ?? 0) + enemy.eventFlight.z;
     enemy.yaw = Math.atan2(enemy.vx, enemy.vz);
   }
-  const x = enemy.x + enemy.vx * STEP, z = enemy.z + enemy.vz * STEP;
+  const step = STEP * ionSpeedScale(state, enemy);
+  const x = enemy.x + enemy.vx * step, z = enemy.z + enemy.vz * step;
   if (state.run && !pursuing && !enemy.eventFlight) {
     enemy.alt = survivorsGnatAltitudeStep(enemy.alt, state.player.altitude, ground(x, z));
   }
@@ -1213,6 +1215,28 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
       // Fly-in skips attack AI. Collision checks use the entry flag until arrival.
       continue;
     }
+    const stagger = state.run && enemy.bombStagger;
+    if (stagger) {
+      if (state.tick < stagger.until) {
+        const tell = enemy.tell;
+        if ((tell?.kind === 'snipe' || tell?.kind === 'flak') && tell.until < stagger.until) {
+          // A shot whose warning ends during stagger must book a new warning and threat window.
+          delete enemy.tell;
+          enemy.shotAt = Math.max(enemy.shotAt, stagger.until);
+          if (state.threatBudget) state.threatBudget.spends = state.threatBudget.spends.filter(spend =>
+            spend.source !== `regular:${enemy.id}` || spend.tick !== tell.until);
+        }
+        if (enemy.eliteVolley && enemy.eliteVolley.secondAt < stagger.until) {
+          delete enemy.eliteVolley;
+          delete enemy.tell;
+          enemy.shotAt = stagger.until + ROSTER.aegis.cooldownTicks;
+        }
+        if (enemy.kind === 'gnat' && state.tick >= (enemy.leaveAt ?? Infinity)) enemy.hp = 0;
+        else if (enemy.kind !== 'turret') advancePosition(state, enemy, ground, stagger);
+        continue;
+      }
+      delete enemy.bombStagger;
+    }
     if (enemy.kind === 'electrode' || enemy.kind === 'afterimage') {
       if (!introSuppressed) {
         if (enemy.kind === 'electrode') advanceElectrode(state, enemy, ground, events);
@@ -1223,7 +1247,7 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
     if (enemy.escortClearYaw !== undefined) {
       const speed = enemy.flightSpeed ?? (ENEMY_KINDS[enemy.kind] as { speed?: number }).speed ?? 1;
       steer(state, enemy, ground, enemy.escortClearYaw, speed);
-      advancePosition(enemy, ground);
+      advancePosition(state, enemy, ground);
       continue;
     }
     if (enemy.kind === 'gnat') {
@@ -1241,7 +1265,7 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
     if (course && enemy.flyby) finishFlyby(state, enemy);
     if (!course && (enemy.kind === 'patrol' || enemy.kind === 'interceptor' || enemy.kind === 'flanker')
       && moveFlyby(state, enemy, ground, fx, fz, dx, dz)) {
-      advancePosition(enemy, ground);
+      advancePosition(state, enemy, ground);
       const pass = enemy.flyby;
       const tell = enemy.kind === 'flanker' ? 'strafe' : 'gun';
       if (pass?.phase === 'cross' && pass.side * (dz * Math.sin(pass.yaw) - dx * Math.cos(pass.yaw)) <= 0
@@ -1299,7 +1323,7 @@ export function advanceEnemies(state: StageState, ground: Ground, events?: Comba
       steer(state, enemy, ground, angle + (enemy.closeRange ? 1.45 : weave),
         trailing ? stats.pursuit * pursuitBoost(state, enemy) : stats.speed);
     }
-    advancePosition(enemy, ground);
+    advancePosition(state, enemy, ground);
     if ((enemy.kind === 'patrol' || enemy.kind === 'interceptor') && range < ROSTER.pursuit.fireRange
       && enemy.maneuver?.phase !== 'diving' && attackReady(state, enemy, intercept && inBand(enemy.alt, p.altitude) ? 'tail' : 'gun',
         ROSTER[enemy.kind].warningTicks, events)) {

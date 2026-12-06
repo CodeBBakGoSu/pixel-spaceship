@@ -5,6 +5,7 @@ import { WEAPONS, type WeaponId } from './data/items.ts';
 import { emitWeaponFire, type CombatEvents } from './hostile-events.ts';
 import { adjacentBand, bandAltitude, bandDistance, contactBand, playerBand, SKIM_BAND, type FlightBand } from './bands.ts';
 import { RANGED_EVOLUTION_TUNING } from './data/ranged-evolutions.ts';
+import { targetFlightVelocity } from './hostile-aim.ts';
 import { familyBonus, hitWindow, railWidthScale, targetCaptureAngleScale, weaponCooldown, weaponDamage } from './loadout.ts';
 import {
   activeAce, aceVulnerable, angleTo, BANDS, clamp, groundImpact, HIT_WINDOW, hurtAce, hurtEnemy, impactTime, impactTime3d,
@@ -74,6 +75,12 @@ function visibleFraction(state: StageState, from: Position, to: Position, ground
   return 1;
 }
 
+function seekerPriority(target: Target): number {
+  if (target.kind === 'ace') return 3;
+  if (target.sortieBoss?.role === 'leader') return 2;
+  return target.elite || target.eliteSquad || target.carrier ? 1 : 0;
+}
+
 function fireSeekers(state: StageState, source: Position, level: number): boolean {
   const rack = state.run?.evolutions?.seeker === 'swarm-rack';
   const count = rack ? RANGED_EVOLUTION_TUNING['swarm-rack'].rockets : seeker.count[level - 1];
@@ -85,14 +92,15 @@ function fireSeekers(state: StageState, source: Position, level: number): boolea
       ? insideAimCone(source, yaw, state.player.pitch, target, Math.PI / 3 * targetCaptureAngleScale(state))
       : bandDistance(contactBand(target), band) <= 1));
   if (!contacts.length) return false;
-  const priority = (target: Target): number => target.kind === 'ace' ? 2 : rack && target.carrier ? 1 : 0;
-  contacts.sort((a, b) => priority(b) - priority(a) || range2(state, source, a) - range2(state, source, b) || a.id - b.id);
-  const preferred = priority(contacts[0]) > 0 ? contacts[0] : null;
+  contacts.sort((a, b) => seekerPriority(b) - seekerPriority(a)
+    || range2(state, source, a) - range2(state, source, b) || a.id - b.id);
+  const preferred = seekerPriority(contacts[0]) > 0 ? contacts[0] : null;
+  const focused = !preferred ? 0 : rack || preferred.kind === 'ace' ? room : Math.ceil(room * 2 / 3);
   const volley = ++state.nextVolley;
   const damage = weaponDamage(state, 'seeker', seeker.damage);
   const radius = seeker.radius[level - 1] * (familyBonus(state, 'seeker')?.radiusScale ?? 1);
   for (let i = 0; i < room; i++) {
-    const target = preferred ?? contacts[i % contacts.length];
+    const target = i < focused ? contacts[0] : contacts[(i - focused + Number(!!preferred)) % contacts.length];
     const side = (i % 2 ? 1 : -1) * MUZZLE_SPAN;
     const x = source.x + Math.cos(yaw) * side, z = source.z - Math.sin(yaw) * side;
     const aim = Math.atan2(target.x - x, target.z - z) + (i - (room - 1) / 2) * seeker.spread;
@@ -245,12 +253,12 @@ function fireFlak(state: StageState, source: Position, level: number, events?: C
     const vx = Math.sin(yaw) * flak.speed, vz = Math.cos(yaw) * flak.speed;
     return { vx, vz, centre: { x: source.x + vx * seconds, z: source.z + vz * seconds, alt: source.alt } };
   });
-  const target = candidates(state).some(contact => lanes.some(({ centre }) => {
-    const predicted = { ...contact, x: contact.x + contact.vx * seconds, z: contact.z + contact.vz * seconds,
-      alt: contact.alt };
-    return flakInBand(state, centre, contact, skybreaker)
-      && (range2(state, centre, contact) <= radius ** 2 || range2(state, centre, predicted) <= radius ** 2);
-  }));
+  const target = candidates(state).some(contact => {
+    const velocity = targetFlightVelocity(state, contact);
+    const predicted = { x: contact.x + velocity.x * seconds, z: contact.z + velocity.z * seconds, alt: contact.alt };
+    return lanes.some(({ centre }) => flakInBand(state, centre, contact, skybreaker)
+      && (range2(state, centre, contact) <= radius ** 2 || range2(state, centre, predicted) <= radius ** 2));
+  });
   if (!target) return;
   const lockId = lockedAce(state)?.id ?? null;
   const volley = ++state.nextVolley;
@@ -373,7 +381,7 @@ function seekerContact(state: StageState, shot: Extract<RangedShot, { kind: 'see
   if (ace && (!state.run || (range2(state, shot, ace) < seeker.range ** 2
     && insideAimCone(shot, yaw, pitch, ace, captureCone)))) return ace;
   if (state.run && shot.lockId !== null) shot.lockId = null;
-  let next: Enemy | null = null, best = seeker.range ** 2, elite = false;
+  let next: Target | null = null, best = seeker.range ** 2, bestPriority = 0;
   for (const enemy of state.enemies) {
     if (!engaged(enemy)) continue;
     if (!state.run && bandDistance(contactBand(enemy), shot.sourceBand) > 1) continue;
@@ -382,24 +390,28 @@ function seekerContact(state: StageState, shot: Extract<RangedShot, { kind: 'see
     if (range >= seeker.range ** 2) continue;
     if (state.run && !insideAimCone(shot, yaw, pitch, enemy, captureCone)) continue;
     if (state.run && enemy.id === shot.targetId) return enemy;
-    const priority = !!(shot.rack && enemy.carrier);
-    if (priority === elite ? range < best : priority) {
+    const priority = state.run ? seekerPriority(enemy) : Number(!!(shot.rack && enemy.carrier));
+    if (priority > bestPriority || (priority === bestPriority && range < best)) {
       next = enemy;
       best = range;
-      elite = priority;
+      bestPriority = priority;
     }
   }
+  const acquiredAce = state.run && lockedAce(state);
+  if (acquiredAce && range2(state, shot, acquiredAce) < seeker.range ** 2
+    && insideAimCone(shot, yaw, pitch, acquiredAce, captureCone)) next = acquiredAce;
   shot.targetId = next?.id ?? null;
-  shot.lockId = null;
+  shot.lockId = next?.kind === 'ace' ? next.id : null;
   return next;
 }
 
-function seekerDirection(shot: RangedShot, target: Target): { x: number; z: number; alt: number } {
+function seekerDirection(state: StageState, shot: RangedShot, target: Target): Position {
   const speed = seeker.speed;
   const current = normalize3d({ x: shot.vx, z: shot.vz, alt: shot.vy ?? 0 });
   const climbTime = Math.abs(target.alt - shot.alt) / seeker.verticalSpeed;
   const lead = Math.max(Math.sqrt(distanceSquared3d(shot, target)) / speed, climbTime);
-  const predicted = { ...target, x: target.x + (target.vx ?? 0) * lead, z: target.z + (target.vz ?? 0) * lead };
+  const velocity = targetFlightVelocity(state, target);
+  const predicted = { x: target.x + velocity.x * lead, z: target.z + velocity.z * lead, alt: target.alt };
   const desired = normalize3d(subtract3d(predicted, shot));
   const maxVertical = Math.min(1, seeker.verticalSpeed / speed);
   const vertical = clamp(desired.alt, -maxVertical, maxVertical);
@@ -544,7 +556,7 @@ export function advanceRangedShot(state: StageState, shot: RangedShot, ground: G
     target = seekerContact(state, shot);
     if (state.run) {
       if (target) {
-        const direction = seekerDirection(shot, target);
+        const direction = seekerDirection(state, shot, target);
         shot.vx = direction.x;
         shot.vy = direction.alt;
         shot.vz = direction.z;

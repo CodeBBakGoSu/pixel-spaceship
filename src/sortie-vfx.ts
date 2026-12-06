@@ -1,7 +1,17 @@
-import type { WeaponId } from './data/items.ts';
+import { WEAPONS, type WeaponId } from './data/items.ts';
+import { CLOSE_EVOLUTIONS } from './data/close-evolutions.ts';
 import { COMBAT_FEEDBACK } from './data/combat-feedback.ts';
+import { REAR_ORDNANCE } from './data/run-balance.ts';
 import { BANDS } from './bands.ts';
-import type { Position, Shot, StageState, WeaponFx } from './stage-types.ts';
+import { distanceSquared3d } from './spatial.ts';
+import { FLARE_LIFE_TICKS, STEP } from './stage-combat.ts';
+import type { Flare, Position, Shot, StageState, WeaponFx } from './stage-types.ts';
+import {
+  auroraTint, bombClearRadius, bombStaggerFlash, box, circle, clamp, drawAegisHalo, drawBombStagger,
+  drawCollectorPickup, drawDecoyTrail, drawIonDrag, drawRackLock, drawRailCharge, drawSettledFlare, drawStormCrown,
+  drawSurvivorBomb, drawSurvivorBurn, drawSurvivorCue, drawSurvivorDrone, drawSurvivorFlare, drawSurvivorTracer, drawSurvivorWake,
+  isRearVfxWeapon, line, noise, prismTint, rearVfxTarget, weaponVfxTier, type WeaponAccent,
+} from './survivor-weapon-vfx.ts';
 
 export const SORTIE_VFX_IDS = [
   'W01-F', 'W01-H', 'W02-F', 'W02-H', 'W03-F', 'W03-H', 'W04-F', 'W04-H', 'W05-F', 'W05-H',
@@ -34,7 +44,11 @@ const MAX_CUES = 80;
 const MAX_SEEN_KEYS = 256;
 const MAX_PROJECTILE_TRAILS = 56;
 const MAX_WAKE_SEGMENTS = 24;
+const MAX_CLEAR_POPS = 6;
+const MAX_DECOY_TRAILS = 6;
+const MAX_ENEMY_ROLE_CUES = 12;
 const BOSS_BURST_RELEASE = 0.32;
+const BOMB_BLAST_SECONDS = 0.8;
 
 type Accent = {
   effect: SortieVfxId;
@@ -44,7 +58,7 @@ type Accent = {
   position: Position;
 };
 
-type Cue = Accent & {
+type Cue = Accent & WeaponAccent & {
   active: boolean;
   until: number;
   priority: number;
@@ -57,12 +71,26 @@ type Cue = Accent & {
 };
 
 type ScreenPoint = { x: number; y: number };
+type BossArea = ScreenPoint & { radius: number };
 export type SortieProjection = (point: Position) => ScreenPoint | null;
 export type SortieSegmentProjection = (from: Position, to: Position) => {
   from: { x: number; y: number };
   to: { x: number; y: number };
 } | null;
 export type SortieVfxMode = 'flight' | 'defeat';
+
+type CueFrame = {
+  project: SortieProjection;
+  projectSegment?: SortieSegmentProjection;
+  mode: SortieVfxMode;
+  renderTick: number;
+  unit: number;
+  density: number;
+  bossArea: BossArea | null;
+  reducedMotion: boolean;
+  rearOnly?: boolean;
+};
+
 export function sortieVfxMode(state: Pick<StageState, 'phase' | 'paused' | 'boss'>, blocked = false): SortieVfxMode | null {
   if (blocked) return null;
   if (state.phase === 'playing') return state.paused ? null : 'flight';
@@ -86,6 +114,18 @@ export function defeatVfxId({ armored = false, formation = false, boss = false }
 function point(x = 0, z = 0, alt = 0): Position { return { x, z, alt }; }
 function copyPoint(into: Position, from: Position): void { into.x = from.x; into.z = from.z; into.alt = from.alt; }
 function copyPosition(from: Position): Position { return point(from.x, from.z, from.alt); }
+function closestDecoy(state: StageState, origin: Position): Flare | undefined {
+  let closest: Flare | undefined, nearest = REAR_ORDNANCE.flare.decoyRange ** 2;
+  for (const flare of state.flares) {
+    if (state.tick - flare.born >= (flare.lifeTicks ?? FLARE_LIFE_TICKS)) continue;
+    const distance = distanceSquared3d(origin, flare);
+    if (distance >= nearest) continue;
+    closest = flare;
+    nearest = distance;
+  }
+  return closest;
+}
+
 function createCue(): Cue {
   return { active: false, effect: 'W01-F', born: 0, until: 0, duration: 1, priority: 0, seed: 0,
     position: point(), source: point(), target: point(), hasSource: false, hasTarget: false, chain: [] };
@@ -103,12 +143,6 @@ function vfxWeapon(fx: WeaponFx): WeaponId | null {
   if (fx.kind === 'arc-link') return 'arc';
   return null;
 }
-function clamp(value: number, min: number, max: number): number { return Math.max(min, Math.min(max, value)); }
-function noise(seed: number, index: number): number {
-  const value = Math.sin((seed + index * 78.233) * 12.9898) * 43758.5453;
-  return value - Math.floor(value);
-}
-
 function maskCircle(ctx: CanvasRenderingContext2D, center: ScreenPoint, radius: number): void {
   ctx.beginPath();
   ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
@@ -134,7 +168,7 @@ function maskCorridor(ctx: CanvasRenderingContext2D, from: ScreenPoint, to: Scre
 }
 
 function maskHazards(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
-  bossArea: { x: number; y: number; radius: number } | null, unit: number, projectSegment?: SortieSegmentProjection): void {
+  bossArea: BossArea | null, unit: number, projectSegment?: SortieSegmentProjection): void {
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
   ctx.globalAlpha = 1;
@@ -168,6 +202,12 @@ export class SortieVfx {
   private seenWeaponFx = new WeakSet<object>();
   private seenFlares = new WeakSet<object>();
   private seenBombs = new WeakSet<object>();
+  private seenEffects = new WeakSet<object>();
+  private auroraTints = new WeakMap<Shot, string>();
+  private auroraIndex = 0;
+  private wakeActive = false;
+  private previousHostiles = new Set<Shot>();
+  private currentHostiles = new Set<Shot>();
   private sequence = 0;
   private lastTick = -1;
   private pickupActivityUntil = -1;
@@ -182,15 +222,28 @@ export class SortieVfx {
 
   get activeCount(): number { return this.cues.reduce((count, cue) => count + Number(cue.active), 0); }
   get droppedCount(): number { return this._dropped; }
+  private get density(): number {
+    return this.visualLoad >= 20 ? 0.36 : this.visualLoad >= 12 ? 0.58 : this.visualLoad >= 7 ? 0.78 : 1;
+  }
 
-  fire(weapon: WeaponId, event: { tick: number; position: Position; source?: Position; target?: Position; eventId?: number | string }): void {
-    this.addCue(weaponVfxId(weapon, 'fire'), event.tick, event.position, event.source, event.target, 1,
+  fire(weapon: WeaponId, event: { tick: number; position: Position; source?: Position; target?: Position; eventId?: number | string; tint?: string }): void {
+    const cue = this.addCue(weaponVfxId(weapon, 'fire'), event.tick, event.position, event.source, event.target, 1,
       event.eventId === undefined ? undefined : 'fire:' + weapon + ':' + event.eventId);
+    if (cue) cue.tint = event.tint;
   }
 
   hit(weapon: WeaponId, event: { tick: number; position: Position; source?: Position; targetId?: number; eventId?: number | string }): void {
     this.addCue(weaponVfxId(weapon, 'hit'), event.tick, event.position, event.source, undefined, 2,
       event.eventId === undefined ? undefined : 'hit:' + weapon + ':' + event.eventId);
+  }
+
+  flareDecoyImpact(position: Position, tick: number): boolean {
+    const cue = this.addCue('W08-H', tick, position, undefined, undefined, 2);
+    if (!cue) return false;
+    cue.burst = 'decoy';
+    cue.duration = Math.max(1, Math.round(this.ticksPerSecond * 0.26));
+    cue.until = cue.born + cue.duration;
+    return true;
   }
 
   enemyDefeated(event: { id: number; tick: number; position: Position; armored?: boolean; formationId?: number }): void {
@@ -244,42 +297,117 @@ export class SortieVfx {
   observeState(state: StageState): void {
     if (state.tick < this.lastTick) this.clear();
     this.lastTick = state.tick;
+    const run = state.run;
+    const aegis = !!run && weaponVfxTier(run, 'pods') === 4;
+    const trackHostiles = aegis || !!run?.weaponLevels['bomb-bay'];
     for (const shot of state.shots) {
-      if (shot.kind === 'hostile' || this.seenShots.has(shot)) continue;
+      if (shot.kind === 'hostile') {
+        if (trackHostiles) this.currentHostiles.add(shot);
+        continue;
+      }
+      if (this.seenShots.has(shot)) continue;
       this.seenShots.add(shot);
       const weapon = shotWeapon(shot);
       if (!weapon) continue;
       const position = point(shot.x, shot.z, shot.alt);
       const born = 'born' in shot && typeof shot.born === 'number' ? shot.born : state.tick;
-      this.fire(weapon, { tick: born, position, source: position, eventId: 'shot:' + this.sequence++ });
+      const target = run ? point(shot.x + shot.vx * 0.08, shot.z + shot.vz * 0.08, shot.alt + (shot.vy ?? 0) * 0.08) : undefined;
+      const tint = run && shot.aurora ? auroraTint(this.auroraIndex++) : undefined;
+      if (tint) this.auroraTints.set(shot, tint);
+      this.fire(weapon, { tick: born, position, source: position, target, tint, eventId: 'shot:' + this.sequence++ });
     }
     for (const fx of state.weaponFx) {
       if (this.seenWeaponFx.has(fx)) continue;
       this.seenWeaponFx.add(fx);
+      if (run && (fx.kind === 'seeker-blast' || fx.kind === 'flak-blast')) {
+        const cue = this.addCue(fx.kind === 'seeker-blast' ? 'W03-H' : 'W05-H', state.tick, fx.from, undefined, undefined, 2);
+        if (cue) cue.burst = 'blast';
+        continue;
+      }
       const weapon = vfxWeapon(fx);
       if (!weapon) continue;
       const position = fx.to ?? fx.from;
-      this.fire(weapon, { tick: state.tick, position, source: fx.from, target: fx.to, eventId: 'fx:' + this.sequence++ });
+      const tint = run && weapon === 'rail' && fx.to && weaponVfxTier(run, 'rail') === 4
+        ? prismTint(Math.sin(Math.atan2(fx.to.x - fx.from.x, fx.to.z - fx.from.z) - state.player.yaw))
+        : undefined;
+      this.fire(weapon, { tick: state.tick, position, source: fx.from, target: fx.to, tint, eventId: 'fx:' + this.sequence++ });
     }
     for (const flare of state.flares) {
       if (this.seenFlares.has(flare)) continue;
       this.seenFlares.add(flare);
-      this.fire('phoenix', { tick: flare.born, position: flare, source: flare, eventId: 'flare:' + this.sequence++ });
+      this.fire('phoenix', { tick: flare.born, position: flare, source: flare,
+        target: run ? rearVfxTarget(flare, state.player.yaw) : undefined, eventId: 'flare:' + this.sequence++ });
     }
     for (const bomb of state.rearBombs) {
       if (this.seenBombs.has(bomb)) continue;
       this.seenBombs.add(bomb);
-      this.fire('bomb-bay', { tick: bomb.born, position: bomb, source: bomb, eventId: 'bomb:' + this.sequence++ });
+      this.fire('bomb-bay', { tick: bomb.born, position: bomb, source: bomb,
+        target: run ? rearVfxTarget(bomb, state.player.yaw) : undefined, eventId: 'bomb:' + this.sequence++ });
     }
+    const wake = run ? state.ionWake[state.ionWake.length - 1] : undefined;
+    if (wake && !this.wakeActive) this.fire('ion', { tick: state.tick, position: wake, target: rearVfxTarget(wake, state.player.yaw) });
+    this.wakeActive = !!wake;
+    if (run) this.observeSurvivorImpacts(state, aegis, weaponVfxTier(run, 'bomb-bay') === 4);
+    if (trackHostiles) {
+      const old = this.previousHostiles;
+      this.previousHostiles = this.currentHostiles;
+      this.currentHostiles = old;
+      this.currentHostiles.clear();
+    } else this.previousHostiles.clear();
     this.visualLoad = this.activeCount + Math.ceil(state.shots.length / 5) + state.weaponFx.length
       + Math.ceil(state.effects.length / 2) + Math.ceil(state.pickups.length / 4);
     this.pruneKeys(state.tick);
   }
 
+  private observeSurvivorImpacts(state: StageState, aegis: boolean, carpet: boolean): void {
+    let pops = 0, bombs = 0;
+    for (const effect of state.effects) {
+      if (this.seenEffects.has(effect)) continue;
+      this.seenEffects.add(effect);
+      if (effect.kind === 'bomb-blast') {
+        const age = Math.max(0, Math.round((BOMB_BLAST_SECONDS - effect.life) * this.ticksPerSecond));
+        const cue = this.addCue('W09-H', state.tick - age, effect, undefined, undefined, 2);
+        if (cue) {
+          cue.burst = 'blast';
+          if (carpet) cue.aftershockDelay = (bombs++ % CLOSE_EVOLUTIONS.carpet.count) * 0.064;
+        }
+        if (age > this.ticksPerSecond * 0.12) continue;
+        const radius = bombClearRadius(effect);
+        for (const shot of this.previousHostiles) {
+          if (pops >= MAX_CLEAR_POPS) break;
+          // Bomb-cleared shots are removed without being stepped or marked dead by advanceShots.
+          if (shot.life <= 0 || this.currentHostiles.has(shot)
+            || distanceSquared3d(shot, effect) > radius ** 2) continue;
+          const pop = this.addCue('W09-H', state.tick, shot);
+          if (pop) {
+            pop.burst = 'clear';
+            pop.duration = Math.ceil(pop.duration * 0.36);
+            pop.until = pop.born + pop.duration;
+          }
+          this.previousHostiles.delete(shot);
+          pops++;
+        }
+      } else if (aegis && effect.kind === 'hit' && effect.life <= 0.16) {
+        const p = state.player, { radius, halfWidth } = CLOSE_EVOLUTIONS.aegis;
+        if (Math.abs(effect.alt - p.altitude) > halfWidth
+          || Math.abs(Math.hypot(effect.x - p.x, effect.z - p.z) - radius) > halfWidth) continue;
+        for (const shot of this.previousHostiles) {
+          if (shot.life > 0 || this.currentHostiles.has(shot)) continue;
+          const step = Math.hypot(shot.vx, shot.vz, shot.vy ?? 0) / this.ticksPerSecond;
+          if (Math.hypot(shot.x - effect.x, shot.z - effect.z, shot.alt - effect.alt) > step + 1) continue;
+          const cue = this.addCue('W02-H', state.tick, effect);
+          if (cue) cue.burst = 'intercept';
+          this.previousHostiles.delete(shot);
+          break;
+        }
+      }
+    }
+  }
+
   draw(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
-    groundAt: (x: number, z: number) => number, bossArea: { x: number; y: number; radius: number } | null,
+    groundAt: (x: number, z: number) => number, bossArea: BossArea | null,
     reducedMotion = false, mode: SortieVfxMode = 'flight', nowMs = 0,
-    projectSegment?: SortieSegmentProjection): void {
+    projectSegment?: SortieSegmentProjection, limitedDetail = false): void {
     let renderTick = state.tick;
     if (mode === 'defeat') {
       if (state.boss?.defeatedAt === null || state.boss?.defeatedAt === undefined) {
@@ -296,8 +424,43 @@ export class SortieVfx {
       this.terminalClock = null;
       this.observeState(state);
     }
-    const density = this.visualLoad >= 20 ? 0.36 : this.visualLoad >= 12 ? 0.58 : this.visualLoad >= 7 ? 0.78 : 1;
+    const density = this.density * (state.run && limitedDetail ? 0.56 : 1);
     const unit = clamp(Math.min(ctx.canvas.width / 640, ctx.canvas.height / 360), 0.55, 1.15);
+    if (state.run && mode === 'flight' && !reducedMotion) this.drawSurvivorFields(ctx, state, state.run, project, unit, density);
+    this.drawCues(ctx, state, { project, projectSegment, mode, renderTick, unit, density, bossArea, reducedMotion });
+    if (mode === 'flight' && !reducedMotion) {
+      this.drawProjectileTrails(ctx, state, project, unit, density);
+      this.drawIonWake(ctx, state, project, unit, density);
+      this.drawOrbitRibbons(ctx, state, project, unit, density);
+      this.drawBombShadows(ctx, state, project, groundAt, unit, density);
+    }
+    if (mode === 'flight') {
+      this.drawFlares(ctx, state, project, unit, density, reducedMotion);
+      if (state.run) this.drawSurvivorRoles(ctx, state, project, unit, density, reducedMotion);
+    }
+    maskHazards(ctx, state, project, bossArea, unit, projectSegment);
+    ctx.globalAlpha = 1;
+  }
+
+  drawRear(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
+    groundAt: (x: number, z: number) => number, reducedMotion: boolean): void {
+    if (!state.run) return;
+    const unit = 0.54, density = this.density * 0.48;
+    if (!reducedMotion) this.drawSurvivorFields(ctx, state, state.run, project, unit, density, true);
+    this.drawCues(ctx, state, { project, mode: 'flight', renderTick: state.tick, unit, density,
+      bossArea: null, reducedMotion, rearOnly: true });
+    if (!reducedMotion) {
+      this.drawIonWake(ctx, state, project, unit, density);
+      this.drawBombShadows(ctx, state, project, groundAt, unit, density);
+    }
+    this.drawFlares(ctx, state, project, unit, density, reducedMotion);
+    this.drawSurvivorRoles(ctx, state, project, unit, density, reducedMotion);
+    maskHazards(ctx, state, project, null, unit);
+    ctx.globalAlpha = 1;
+  }
+
+  private drawCues(ctx: CanvasRenderingContext2D, state: StageState, frame: CueFrame): void {
+    const { project, projectSegment, mode, renderTick, unit, density, bossArea, reducedMotion, rearOnly } = frame;
     for (const cue of this.cues) {
       if (!cue.active) continue;
       if (mode === 'defeat' && cue.effect !== 'D04') continue;
@@ -307,6 +470,8 @@ export class SortieVfx {
         const accent = i === 0 ? cue : cue.chain[i - 1];
         const age = renderTick - accent.born;
         if (age < 0 || age >= accent.duration) continue;
+        const weapon = state.run && accent.effect.startsWith('W') ? weaponForEffect(accent.effect) : null;
+        if (rearOnly && (!weapon || !isRearVfxWeapon(weapon))) continue;
         const hasLineSegment = accent.effect === 'W04-F' || accent.effect === 'W10-F';
         const segment = hasLineSegment && cue.hasSource && cue.hasTarget
           ? projectSegment?.(cue.source, cue.target) ?? null
@@ -314,25 +479,22 @@ export class SortieVfx {
         const origin = project(accent.position) ?? segment?.from;
         if (!origin) continue;
         const source = segment?.from ?? (cue.hasSource ? project(cue.source) : null);
-        const target = segment?.to ?? (cue.hasTarget ? project(cue.target) ?? origin : origin);
+        const fire = accent.effect.endsWith('-F');
+        const rearTarget = weapon && fire && isRearVfxWeapon(weapon) && !cue.hasTarget
+          ? project(rearVfxTarget(accent.position, state.player.yaw)) : null;
+        const target = segment?.to ?? (cue.hasTarget ? project(cue.target) : rearTarget) ?? origin;
         const protectedBoss = bossArea && accent.effect !== 'D04'
           && Math.hypot(origin.x - bossArea.x, origin.y - bossArea.y) < bossArea.radius + 12 * unit;
         const detail = reducedMotion ? 0.25 : protectedBoss ? density * 0.38 : density;
-        drawCue(ctx, accent, origin, source, target, age / accent.duration, unit, detail,
-          protectedBoss ? 12 * unit : Infinity, reducedMotion);
+        if (weapon && state.run) {
+          drawSurvivorCue(ctx, weapon, weaponVfxTier(state.run, weapon), cue, origin, source ?? origin, target, fire,
+            age / accent.duration, protectedBoss ? unit * 0.36 : unit, detail, reducedMotion);
+        } else {
+          drawCue(ctx, accent, origin, source, target, age / accent.duration, unit, detail,
+            protectedBoss ? 12 * unit : Infinity, reducedMotion);
+        }
       }
     }
-    if (mode === 'flight') {
-      if (!reducedMotion) {
-        this.drawProjectileTrails(ctx, state, project, unit, density);
-        this.drawIonWake(ctx, state, project, unit, density);
-        this.drawOrbitRibbons(ctx, state, project, unit, density);
-        this.drawFlares(ctx, state, project, groundAt, unit, density);
-        this.drawBombShadows(ctx, state, project, groundAt, unit, density);
-      }
-    }
-    maskHazards(ctx, state, project, bossArea, unit, projectSegment);
-    ctx.globalAlpha = 1;
   }
 
   clear(): void {
@@ -342,6 +504,12 @@ export class SortieVfx {
     this.seenWeaponFx = new WeakSet();
     this.seenFlares = new WeakSet();
     this.seenBombs = new WeakSet();
+    this.seenEffects = new WeakSet();
+    this.auroraTints = new WeakMap();
+    this.auroraIndex = 0;
+    this.wakeActive = false;
+    this.previousHostiles.clear();
+    this.currentHostiles.clear();
     this.sequence = 0;
     this.lastTick = -1;
     this.pickupActivityUntil = -1;
@@ -369,6 +537,9 @@ export class SortieVfx {
     cue.until = tick + cue.duration;
     cue.priority = priority;
     cue.seed = (tick * 131 + this.sequence++ * 17 + effect.charCodeAt(1) * 7) >>> 0;
+    cue.tint = undefined;
+    cue.burst = undefined;
+    cue.aftershockDelay = undefined;
     copyPoint(cue.position, position);
     cue.hasSource = source !== undefined;
     cue.hasTarget = target !== undefined;
@@ -392,30 +563,50 @@ export class SortieVfx {
 
   private drawProjectileTrails(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
     unit: number, density: number): void {
+    const run = state.run;
+    const max = Math.max(8, Math.round(MAX_PROJECTILE_TRAILS * density));
     let drawn = 0;
+    let markedTarget = false;
     for (const shot of state.shots) {
-      const weapon = shotWeapon(shot);
-      if (!weapon || drawn >= Math.max(8, Math.round(MAX_PROJECTILE_TRAILS * density))) continue;
+      if (drawn >= max) break;
+      const weapon = shotWeapon(shot) ?? (run && shot.kind === 'flak-shard' ? 'flak' : null);
+      if (!weapon) continue;
       const current = project(shot);
       const vy = 'vy' in shot && typeof shot.vy === 'number' ? shot.vy : 0;
       const tail = project(point(shot.x - shot.vx * 0.12, shot.z - shot.vz * 0.12, shot.alt - vy * 0.12));
       if (!current || !tail) continue;
-      const color = COLORS[weapon];
-      line(ctx, tail.x, tail.y, current.x, current.y, color, Math.max(1, 2.4 * unit), 0.78);
+      if (run) {
+        const tier = weaponVfxTier(run, weapon);
+        drawSurvivorTracer(ctx, weapon, tier, tail, current, shot.kind === 'flak-shard' ? unit * 0.64 : unit,
+          density, this.auroraTints.get(shot));
+        if (!markedTarget && shot.kind === 'seeker' && shot.rack && shot.targetId != null) {
+          const elite = state.boss?.id === shot.targetId ? state.boss
+            : state.enemies.find(enemy => enemy.id === shot.targetId && enemy.carrier);
+          const aim = elite?.hp ? project(elite) : null;
+          if (aim) { drawRackLock(ctx, aim, state.tick, unit); markedTarget = true; }
+        }
+      } else {
+        line(ctx, tail.x, tail.y, current.x, current.y, COLORS[weapon], Math.max(1, 2.4 * unit), 0.78);
+      }
       drawn++;
     }
   }
 
   private drawIonWake(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection, unit: number, density: number): void {
     const wake = state.ionWake;
+    if (wake.length < 2) return;
+    const tier = state.run ? weaponVfxTier(state.run, 'ion') : undefined;
     const start = Math.max(1, wake.length - Math.round(MAX_WAKE_SEGMENTS * density));
     const previousByLane = new Map<number, StageState['ionWake'][number]>();
     for (let i = 0; i < wake.length; i++) {
       const b = wake[i], lane = b.lane ?? 0, a = previousByLane.get(lane);
       if (i >= start && a && b.until >= state.tick) {
         const from = project(a), to = project(b);
-        if (from && to) line(ctx, from.x, from.y, to.x, to.y, i % 2 ? '#71e0cc' : '#d4fff5', 2 * unit,
-          clamp((b.until - state.tick) / 36, 0.12, 0.66));
+        if (from && to) {
+          const fade = clamp((b.until - state.tick) / 36, 0.12, 0.66);
+          if (tier === undefined) line(ctx, from.x, from.y, to.x, to.y, i % 2 ? '#71e0cc' : '#d4fff5', 2 * unit, fade);
+          else drawSurvivorWake(ctx, from, to, tier, state.tick, i, fade, unit, density);
+        }
       }
       previousByLane.set(lane, b);
     }
@@ -424,10 +615,15 @@ export class SortieVfx {
   private drawOrbitRibbons(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection, unit: number, density: number): void {
     const center = project(point(state.player.x, state.player.z, state.player.altitude));
     if (!center) return;
+    const tier = state.run ? weaponVfxTier(state.run, 'drones') : undefined;
     const max = Math.min(state.orbitDrones.length, Math.max(1, Math.ceil(state.orbitDrones.length * density)));
     for (let i = 0; i < max; i++) {
       const drone = state.orbitDrones[i], tip = project(drone);
       if (!tip) continue;
+      if (tier !== undefined) {
+        drawSurvivorDrone(ctx, center, tip, tier, i, unit, density);
+        continue;
+      }
       const radius = Math.max(4 * unit, Math.hypot(tip.x - center.x, tip.y - center.y));
       const angle = Math.atan2(tip.y - center.y, tip.x - center.x);
       ctx.beginPath(); ctx.arc(center.x, center.y, radius, angle - 0.9, angle - 0.04);
@@ -437,22 +633,85 @@ export class SortieVfx {
   }
 
   private drawFlares(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
-    _groundAt: (x: number, z: number) => number, unit: number, density: number): void {
+    unit: number, density: number, reducedMotion: boolean): void {
+    const tier = state.run ? weaponVfxTier(state.run, 'phoenix') : undefined;
     const max = Math.min(state.flares.length, Math.max(1, Math.ceil(state.flares.length * density)));
-    for (let i = 0; i < max; i++) {
-      const flare = state.flares[i], head = project(flare);
+    let drawn = 0;
+    for (const flare of state.flares) {
+      if (drawn >= max) break;
+      const settled = tier !== undefined && flare.settled;
+      if (reducedMotion && !settled) continue;
+      const head = project(flare);
+      if (!head) continue;
+      if (settled) {
+        drawSettledFlare(ctx, head, tier, state.tick - flare.born, unit, density, reducedMotion);
+        drawn++;
+        continue;
+      }
       const tail = project(point(flare.x - flare.vx * 0.16, flare.z - flare.vz * 0.16, flare.alt - flare.vy * 0.16));
-      if (!head || !tail) continue;
-      line(ctx, tail.x, tail.y, head.x, head.y, '#ffb14e', 4 * unit, 0.64);
-      line(ctx, tail.x, tail.y, head.x, head.y, '#fff1bd', 1.2 * unit, 0.92);
+      if (tier !== undefined) {
+        const aft = tail ? null : project(rearVfxTarget(flare, state.player.yaw + Math.PI));
+        drawSurvivorFlare(ctx, head, tail ?? aft ?? head, tier, state.tick + flare.born, unit, density);
+      } else if (tail) {
+        line(ctx, tail.x, tail.y, head.x, head.y, '#ffb14e', 4 * unit, 0.64);
+        line(ctx, tail.x, tail.y, head.x, head.y, '#fff1bd', 1.2 * unit, 0.92);
+      }
+      drawn++;
+    }
+  }
+
+  private drawSurvivorRoles(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
+    unit: number, detail: number, reducedMotion: boolean): void {
+    if (!reducedMotion && state.flares.length) {
+      const max = Math.ceil(MAX_DECOY_TRAILS * detail);
+      let drawn = 0;
+      for (const shot of state.shots) {
+        if (drawn >= max) break;
+        if (shot.kind !== 'hostile' || !shot.decoyed) continue;
+        const head = project(shot);
+        if (!head) continue;
+        const vy = shot.vy ?? 0;
+        const previous = point(shot.x - shot.vx * STEP, shot.z - shot.vz * STEP, shot.alt - vy * STEP);
+        const tail = project(point(shot.x - shot.vx * 0.15, shot.z - shot.vz * 0.15, shot.alt - vy * 0.15))
+          ?? project(previous);
+        if (!tail) continue;
+        const flare = closestDecoy(state, previous);
+        const lure = flare ? project(flare) ?? project(point((shot.x + flare.x) / 2, (shot.z + flare.z) / 2,
+          (shot.alt + flare.alt) / 2)) : null;
+        drawDecoyTrail(ctx, head, tail, lure, unit);
+        drawn++;
+      }
+    }
+    const max = Math.ceil(MAX_ENEMY_ROLE_CUES * detail);
+    let drawn = 0;
+    for (const enemy of state.enemies) {
+      if (drawn >= max) break;
+      if (!enemy.hp || enemy.entry) continue;
+      const slow = (enemy.ionSlowUntil ?? 0) - state.tick;
+      const flash = enemy.bombStagger ? bombStaggerFlash(enemy.bombStagger, state.tick) : 0;
+      if (slow <= 0 && flash <= 0) continue;
+      const at = project(enemy);
+      if (!at) continue;
+      if (slow > 0) {
+        const tail = reducedMotion ? null : project(point(enemy.x - enemy.vx * 0.24, enemy.z - enemy.vz * 0.24, enemy.alt));
+        drawIonDrag(ctx, at, tail, clamp(slow / 8, 0, 1), unit, detail);
+      }
+      if (flash > 0) drawBombStagger(ctx, at, flash, unit, reducedMotion);
+      drawn++;
     }
   }
 
   private drawBombShadows(ctx: CanvasRenderingContext2D, state: StageState, project: SortieProjection,
     groundAt: (x: number, z: number) => number, unit: number, density: number): void {
+    const tier = state.run ? weaponVfxTier(state.run, 'bomb-bay') : undefined;
     const max = Math.min(state.rearBombs.length, Math.max(1, Math.ceil(state.rearBombs.length * density)));
     for (let i = 0; i < max; i++) {
-      const bomb = state.rearBombs[i], shadow = project(point(bomb.x, bomb.z, groundAt(bomb.x, bomb.z)));
+      const bomb = state.rearBombs[i], ground = groundAt(bomb.x, bomb.z);
+      const shadow = project(point(bomb.x, bomb.z, ground));
+      if (tier !== undefined) {
+        drawSurvivorBomb(ctx, project(bomb), shadow, bomb.alt - ground, tier, unit);
+        continue;
+      }
       if (!shadow) continue;
       ctx.beginPath(); ctx.ellipse(shadow.x, shadow.y, 5 * unit, 2.8 * unit, 0, 0, Math.PI * 2);
       ctx.strokeStyle = '#b4d5ed'; ctx.lineWidth = 1.5 * unit; ctx.globalAlpha = 0.72; ctx.stroke();
@@ -460,22 +719,60 @@ export class SortieVfx {
       if (head) line(ctx, head.x, head.y, shadow.x, shadow.y, '#c2d7e3', 1.2 * unit, 0.3);
     }
   }
-}
 
-function line(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number,
-  color: string, width: number, alpha = 1): void {
-  ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width;
-  ctx.beginPath(); ctx.moveTo(Math.round(x1), Math.round(y1)); ctx.lineTo(Math.round(x2), Math.round(y2)); ctx.stroke();
-}
-
-function box(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, color: string, alpha = 1): void {
-  ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
-}
-
-function circle(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string,
-  width: number, alpha = 1): void {
-  ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width;
-  ctx.beginPath(); ctx.arc(x, y, Math.max(1, radius), 0, Math.PI * 2); ctx.stroke();
+  private drawSurvivorFields(ctx: CanvasRenderingContext2D, state: StageState, run: NonNullable<StageState['run']>,
+    project: SortieProjection, unit: number, detail: number, rearOnly = false): void {
+    const aegis = !rearOnly && weaponVfxTier(run, 'pods') === 4, crown = !rearOnly && weaponVfxTier(run, 'arc') === 4;
+    if (aegis || crown) {
+      const p = state.player, center = project(point(p.x, p.z, p.altitude));
+      if (center && aegis) {
+        const r = CLOSE_EVOLUTIONS.aegis.radius;
+        const rim = project(point(p.x + Math.cos(p.yaw) * r, p.z - Math.sin(p.yaw) * r, p.altitude));
+        const radius = rim ? Math.hypot(rim.x - center.x, rim.y - center.y) : 36 * unit;
+        drawAegisHalo(ctx, center, clamp(radius, 19 * unit, 77 * unit), state.tick, unit, detail);
+      }
+      if (center && crown) drawStormCrown(ctx, center, state.tick, unit, detail);
+    }
+    if (!rearOnly && state.orbitDrones.length && weaponVfxTier(run, 'drones') === 4) {
+      const range = CLOSE_EVOLUTIONS.collector.magnetRange;
+      let traced = 0;
+      for (const pickup of state.pickups) {
+        if (traced >= Math.ceil(3 * detail)) break;
+        if (!pickup.capture) continue;
+        const { origin, capturedAtTick, arriveAtTick } = pickup.capture;
+        const life = 1 - (state.tick - capturedAtTick) / Math.max(1, arriveAtTick - capturedAtTick);
+        if (life <= 0) continue;
+        let closest: Position | undefined, distance = range * range;
+        for (const drone of state.orbitDrones) {
+          const d = (drone.x - origin.x) ** 2 + (drone.z - origin.z) ** 2;
+          if (d < distance) { closest = drone; distance = d; }
+        }
+        const from = closest ? project(closest) : null, to = from ? project(pickup) : null;
+        if (from && to) { drawCollectorPickup(ctx, from, to, life, unit, detail); traced++; }
+      }
+    }
+    const max = Math.ceil(12 * detail);
+    let drawn = 0, charged = false;
+    for (const fx of state.weaponFx) {
+      if (drawn >= max) break;
+      const left = fx.until - state.tick;
+      if (left <= 0) continue;
+      if (!rearOnly && fx.kind === 'rail-charge' && !charged) {
+        const at = project(fx.from);
+        if (!at) continue;
+        const progress = clamp(1 - left / WEAPONS.rail.tuning.chargeTicks, 0, 1);
+        drawRailCharge(ctx, at, weaponVfxTier(run, 'rail'), progress, state.tick, unit, detail);
+        charged = true;
+        drawn++;
+      } else if (fx.kind === 'flare-spread') {
+        const at = project(fx.from);
+        if (!at) continue;
+        const progress = clamp(1 - left / 24, 0, 1);
+        drawSurvivorBurn(ctx, at, weaponVfxTier(run, 'phoenix'), progress, fx.until, unit, detail);
+        drawn++;
+      }
+    }
+  }
 }
 
 function sparks(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, progress: number,

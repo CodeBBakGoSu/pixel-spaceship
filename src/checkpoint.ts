@@ -123,6 +123,8 @@ export function decodeCheckpoint(raw: string | null, ground?: Ground): StageStat
     }
     for (const enemy of state.enemies) migrateIonCooldown(enemy);
     if (state.boss?.kind === 'ace') migrateIonCooldown(state.boss);
+    if (state.weaponFx?.length) state.weaponFx = state.weaponFx.filter(effect => effect.kind !== 'ground-fire');
+    state.nextBayDrop = null;
     const oldWorld = !state.worldRegion;
     const terrain: Ground = ground ?? ((x, z) => groundAt(state.seed, x, z));
     restoreWorldState(state, terrain);

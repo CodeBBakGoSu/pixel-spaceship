@@ -4,13 +4,14 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { autopilotInput } from '../src/autoplay.ts';
 import { BANDS } from '../src/bands.ts';
 import { CLOSE_EVOLUTIONS } from '../src/data/close-evolutions.ts';
-import { WEAPONS } from '../src/data/items.ts';
+import { DRAFT_RULES, EVOLUTIONS, WEAPONS } from '../src/data/items.ts';
 import { observeDamage } from '../src/combat-feedback.ts';
-import { advanceFlares, TICKS_PER_SECOND } from '../src/stage-combat.ts';
+import { advanceFlares, advanceShots, TICKS_PER_SECOND } from '../src/stage-combat.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import { clipProjectSortieSegment } from '../src/scene.ts';
 import { advanceSupportWeapons } from '../src/support-weapons.ts';
 import { SORTIE_VFX_IDS, SortieVfx, defeatVfxId, sortieVfxMode, weaponVfxId } from '../src/sortie-vfx.ts';
+import { weaponVfxTier } from '../src/survivor-weapon-vfx.ts';
 import { World } from '../src/world.ts';
 
 const weapons = [
@@ -47,9 +48,11 @@ function context() {
     beginPath() { path = []; operations.push({ type: 'beginPath' }); mark(); },
     moveTo(...args) { path.push(['moveTo', ...args]); mark(); },
     lineTo(...args) { path.push(['lineTo', ...args]); mark(); },
-    stroke() { operations.push({ type: 'stroke', color: this.strokeStyle, composite: this.globalCompositeOperation, path: [...path] }); mark(); },
+    quadraticCurveTo(...args) { path.push(['quadraticCurveTo', ...args]); mark(); },
+    createRadialGradient() { return { addColorStop: mark }; },
+    stroke() { operations.push({ type: 'stroke', color: this.strokeStyle, width: this.lineWidth, composite: this.globalCompositeOperation, path: [...path] }); mark(); },
     fillRect(...args) { fillRects.push(args); operations.push({ type: 'fillRect', composite: this.globalCompositeOperation, args }); mark(); },
-    fill() { operations.push({ type: 'fill', composite: this.globalCompositeOperation, path: [...path] }); mark(); },
+    fill() { operations.push({ type: 'fill', color: this.fillStyle, composite: this.globalCompositeOperation, path: [...path] }); mark(); },
     closePath() { path.push(['closePath']); mark(); },
     arc(...args) { path.push(['arc', ...args]); arcs.push(args); mark(); },
     ellipse(...args) { path.push(['ellipse', ...args]); ellipses.push(args.slice(2, 4)); mark(); },
@@ -86,6 +89,129 @@ test('all 24 selected IDs have a weapon or defeat route', () => {
     defeat.draw(rendered, state(1), point => ({ x: point.x, y: point.z }), () => 0, null);
     assert.ok(rendered.drawCount() > 0);
   }
+});
+
+test('Survivors weapon VFX follows the four rank bands and each weapon’s own evolution', () => {
+  for (const [weapon] of weapons) {
+    const run = { weaponLevels: {}, evolutions: {} };
+    assert.equal(weaponVfxTier(run, weapon), 0);
+    assert.deepEqual(Array.from({ length: DRAFT_RULES.maxWeaponLevel }, (_, i) => {
+      run.weaponLevels[weapon] = i + 1;
+      return weaponVfxTier(run, weapon);
+    }), [0, 0, 1, 1, 2, 2, 3], weapon);
+    run.evolutions[weapon] = EVOLUTIONS[weapon].id;
+    assert.equal(weaponVfxTier(run, weapon), 4, weapon);
+    assert.equal(weaponVfxTier(run, weapon === 'twin' ? 'rail' : 'twin'), 0);
+  }
+});
+
+test('rear launch accents follow aircraft heading through opposite views and every VFX tier', () => {
+  const origin = { x: 140, z: 140, alt: 30 };
+  const project = point => ({ x: point.x, y: point.z });
+  for (const [yaw, axis, sign] of [[0, 2, -1], [Math.PI, 2, 1], [Math.PI / 2, 1, -1], [-Math.PI / 2, 1, 1]]) {
+    for (const weapon of ['ion', 'phoenix', 'bomb-bay']) for (const level of [1, 3, 5, 7, 8]) {
+      const vfx = new SortieVfx(TICKS_PER_SECOND), observed = state(6), rendered = context();
+      observed.player.yaw = yaw;
+      observed.run = { weaponLevels: { [weapon]: Math.min(level, 7) },
+        evolutions: level === 8 ? { [weapon]: EVOLUTIONS[weapon].id } : {} };
+      vfx.fire(weapon, { tick: 0, position: origin });
+      vfx.draw(rendered, observed, project, () => 0, null);
+      const ends = rendered.operations.filter(operation => operation.type === 'stroke')
+        .flatMap(operation => operation.path.filter(command => command[0] === 'lineTo'));
+      const distances = ends.map(command => sign * (command[axis] - 140));
+      assert.ok(Math.max(...distances) >= 4, `${weapon} level ${level}, yaw ${yaw}`);
+      assert.ok(Math.min(...distances) >= -1, `${weapon} must not emit a forward streak`);
+    }
+  }
+});
+
+test('a Survivors bomb detonating without an enemy hit shows a shockwave and pops cleared hostile shots', () => {
+  const observed = state(10), vfx = new SortieVfx(TICKS_PER_SECOND), rendered = context();
+  observed.run = { weaponLevels: { 'bomb-bay': 6 }, evolutions: {} };
+  const cleared = { kind: 'hostile', x: 182, z: 98, alt: 20, life: 1 };
+  const surviving = { kind: 'hostile', x: 189, z: 101, alt: 20, life: 1 };
+  observed.shots = [cleared, surviving];
+  vfx.observeState(observed);
+  observed.tick++;
+  observed.shots = [surviving];
+  observed.effects = [{ kind: 'bomb-blast', x: 100, z: 100, alt: 20, life: 0.8, radius: 70, clearRadius: 85.4, staggerTicks: 22 }];
+  vfx.draw(rendered, observed, point => ({ x: point.x, y: point.z }), () => 0, null);
+  assert.ok(rendered.operations.some(operation => operation.type === 'stroke'
+    && operation.path.some(command => command[0] === 'ellipse' && command[1] === 100 && command[2] === 100)));
+  const pop = (x, y) => rendered.operations.some(operation => operation.type === 'stroke'
+    && operation.path.some(command => command[0] === 'arc' && command[1] === x && command[2] === y));
+  assert.ok(pop(cleared.x, cleared.z));
+  assert.ok(!pop(surviving.x, surviving.z));
+});
+
+test('a vertical decoyed missile reports a Phoenix pop only on flare contact', () => {
+  const impacts = [];
+  for (const altitude of [102, 130]) {
+    const observed = createStage(parseStageOptions('?mode=survivors&autoplay=1'), () => 0);
+    observed.tick = 60;
+    Object.assign(observed.player, { x: 60, z: 90, altitude });
+    observed.flares = [{ x: 60, z: 90, alt: 106, born: 15, vx: 0, vz: 0, vy: 0, settled: true }];
+    observed.shots = [{ kind: 'hostile', hostileKind: 'ace-missile', x: 60, z: 90, alt: 100,
+      vx: 0, vz: 0, vy: 320, life: 1, damage: 2, volley: 0, nearMiss: false, lockId: null }];
+    advanceShots(observed, () => 0, {
+      impact(shot, x, z, alt, kind) { impacts.push({ decoyed: shot.decoyed, x, z, alt, kind }); },
+    });
+    assert.equal(observed.shots.length, 0);
+  }
+  assert.deepEqual(impacts, [
+    { decoyed: true, x: 60, z: 90, alt: 100, kind: undefined },
+    { decoyed: true, x: 60, z: 90, alt: 101.5, kind: 'flare-decoy' },
+  ]);
+});
+
+test('all Survivors weapon routes draw different marks across their five tiers', () => {
+  const source = { x: 70, z: 95, alt: 5 }, target = { x: 100, z: 80, alt: 5 };
+  for (const [weapon] of weapons) {
+    const signatures = [1, 3, 5, 7, 8].map(level => {
+      const observed = state(5), vfx = new SortieVfx(TICKS_PER_SECOND), rendered = context();
+      observed.player.yaw = 0;
+      observed.run = { weaponLevels: { [weapon]: Math.min(level, 7) },
+        evolutions: level === 8 ? { [weapon]: EVOLUTIONS[weapon].id } : {} };
+      vfx.fire(weapon, { tick: 2, position: source, source, ...(weapon === 'rail' || weapon === 'arc' ? { target } : {}) });
+      vfx.hit(weapon, { tick: 2, position: target, source });
+      vfx.draw(rendered, observed, p => ({ x: p.x, y: p.z }), () => 0, null);
+      const marks = rendered.operations.filter(operation => operation.type === 'stroke' || operation.type === 'fill');
+      assert.ok(marks.length > 0, weapon);
+      return JSON.stringify(marks);
+    });
+    assert.equal(new Set(signatures).size, 5, weapon);
+  }
+});
+
+test('limited detail and reduced motion preserve the Survivors bomb impact with fewer draw operations', () => {
+  const draw = (limitedDetail, reducedMotion) => {
+    const observed = state(10), rendered = context();
+    observed.run = { weaponLevels: { 'bomb-bay': 6 }, evolutions: {} };
+    observed.effects = [{ kind: 'bomb-blast', x: 100, z: 90, alt: 20, life: 0.73, radius: 31 }];
+    new SortieVfx(TICKS_PER_SECOND).draw(rendered, observed, p => ({ x: p.x, y: p.z }), () => 0, null,
+      reducedMotion, 'flight', 0, undefined, limitedDetail);
+    assert.ok(rendered.operations.some(operation => operation.type === 'stroke'
+      && operation.path.some(command => (command[0] === 'arc' || command[0] === 'ellipse')
+        && command[1] === 100 && command[2] === 90)));
+    return rendered.drawCount();
+  };
+  assert.ok(draw(false, false) > draw(true, false));
+  assert.ok(draw(true, false) > draw(true, true));
+});
+
+test('the rear inset can draw an offscreen bomb detonation and leaves forward cues to the main view', () => {
+  const observed = state(10), vfx = new SortieVfx(TICKS_PER_SECOND), inset = context();
+  observed.run = { weaponLevels: { 'bomb-bay': 6, arc: 7 }, evolutions: {} };
+  observed.effects = [{ kind: 'bomb-blast', x: 100, z: 90, alt: 20, life: 0.8, radius: 31 }];
+  vfx.hit('arc', { tick: 10, position: { x: 60, z: 40, alt: 20 } });
+  vfx.draw(context(), observed, () => null, () => 0, null);
+  vfx.drawRear(inset, observed, p => ({ x: p.x, y: p.z }), () => 0, false);
+  const strokes = inset.operations.filter(operation => operation.type === 'stroke');
+  assert.ok(strokes.some(operation => operation.path.some(command => command[0] === 'ellipse'
+    && command[1] === 100 && command[2] === 90)));
+  assert.ok(!strokes.some(operation => operation.path.some(command => command[0] === 'arc'
+    && command[1] === 60 && command[2] === 40)));
+  assert.equal(vfx.activeCount, 2);
 });
 
 test('hit effects project the exact continuous-world anchor at the renderer boundary', () => {

@@ -229,10 +229,10 @@ test('rear collateral and delayed flare damage retain the source of a genuine pu
   state.flares.push(flare);
   state.enemies.push(tail);
   advanceFlares(state, () => 35);
-  assert.equal(tail.hp, 2 * flareDamage);
+  assert.equal(tail.hp, 3 * flareDamage);
   assert.deepEqual(tail.burnCredit, { weapon: 'phoenix', rear: true });
   p.yaw = Math.PI;
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     state.tick = tail.burnNextAt;
     advanceFlares(state, () => 35);
   }

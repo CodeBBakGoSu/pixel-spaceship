@@ -48,8 +48,8 @@ export const WEAPONS = {
   },
   pods: {
     family: 'ballistic', coverage: 'same-band',
-    tuning: { cooldownTicks: 43, range: [45, 45, 55, 55, 55, 55, 65].map(scaleTravel), damage: 8,
-      damageScale: [1, 1, 1.25, 1.25, 1.25, 1.5, 1.5], cooldownScale: [1, 1, 1, 1, 1, 1, 1],
+    tuning: { cooldownTicks: 29, range: [42, 42, 51, 51, 51, 51, 60].map(scaleTravel), damage: 5.2,
+      damageScale: [1, 1, 1.25, 1.25, 1.25, 1.5, 1.5], cooldownScale: [1, 1, 1, 0.9, 0.9, 0.85, 0.82],
       flank: [1, 2, 2, 2, 3, 3, 3], rear: [0, 0, 0, 1, 1, 1, 2], pierce: [0, 0, 0, 0, 0, 1, 1] },
   },
   seeker: {
@@ -81,7 +81,7 @@ export const WEAPONS = {
     tuning: { lifeTicks: [180, 240, 240, 240, 240, 240, 240], width: [4.5, 4.5, 5.8, 5.8, 5.8, 7, 7].map(scaleTravel),
       damageScale: [1, 1, 1.25, 1.25, 1.5, 1.5, 1.75], cooldownScale: [1, 1, 1, 1, 1, 0.9, 0.9],
       count: [1, 1, 1, 2, 2, 2, 3], laneOffset: scaleTravel(6), sampleTicks: 8,
-      trailOffset: scaleTravel(9), hitCooldownTicks: 30, damage: 9, salvageAt: 5 },
+      trailOffset: scaleTravel(9), hitCooldownTicks: 30, damage: 9, salvageAt: 5, slowTicks: 24, slowScale: 0.75 },
   },
   drones: {
     family: 'energy', coverage: 'tilted-orbit',
@@ -93,15 +93,15 @@ export const WEAPONS = {
   },
   phoenix: {
     family: 'ordnance', coverage: 'falling',
-    tuning: { cooldownTicks: 240, damage: 10, lifeBonusTicks: [0, 60, 60, 60, 60, 60, 60],
+    tuning: { cooldownTicks: 288, damage: 9, lifeBonusTicks: [0, 60, 60, 60, 60, 60, 60],
       damageScale: [1, 1, 1, 1.25, 1.25, 1.5, 1.65], cooldownScale: [1, 1, 1, 1, 1, 1, 1],
-      count: [1, 1, 2, 2, 3, 3, 4], burnRadius: [0, 0, 0, 10, 10, 15, 15].map(scaleTravel) },
+      count: [1, 1, 2, 2, 3, 3, 4], burnRadius: [3, 3, 3, 6, 6, 10, 10].map(scaleTravel) },
   },
   'bomb-bay': {
     family: 'ordnance', coverage: 'falling',
-    tuning: { cooldownTicks: 360, damage: 24, radius: [23, 27, 27, 31, 31, 31, 31].map(scaleTravel),
-      damageScale: [1, 1.25, 1.25, 1.5, 1.5, 1.75, 1.75], cooldownScale: [1, 1, 1, 1, 1, 1, 1],
-      volley: [1, 1, 2, 2, 3, 3, 4], followUpTicks: 12, fireAt: 6, fireTicks: 90, fireDamageScale: 0.25 },
+    tuning: { cooldownTicks: 414, damage: 30, radius: [25, 28, 29, 32, 33, 35, 36].map(scaleTravel),
+      damageScale: [1, 1.15, 1.4, 1.65, 1.85, 2.05, 2.25], cooldownScale: [1, 1, 1, 1, 1, 1, 1],
+      shockwaveAt: 6 },
   },
   arc: {
     family: 'energy', coverage: 'adjacent-chain',

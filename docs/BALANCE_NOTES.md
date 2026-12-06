@@ -534,3 +534,48 @@ Desktop Heat 0, seeds 1–100 per profile, compare `1f1eb4b` (player growth) wit
 Average active-fight alignment improves 41.92% → 48.97%, altitude eligibility 75.18% → 86.81%, and Ace HP damage/sec 13.13 → 15.41. All 100 instrumented final states match the CLI hashes. Weak still kills no Aces and loses more runs when actively pursuing instead of holding altitude; its live-timeout rate falls 41% → 23%. This is an explicit tradeoff, not a survival buff, and no unrelated balance compensation was added.
 
 Verification: 524 tests pass, build passes, and each 100-seed sim exits 0. Six bot regressions were added; existing tests and golden replay hashes are unchanged because the golden pilots use `autopilotInput` directly.
+
+## Survivors weapon roles on `dev1.4`
+
+- Phoenix Flares drift aft, settle in the air, and spread a short burn when a contact sets them off. A burn spreads once per flare trigger. Nearby Ace missiles steer toward live flares and fizzle on contact. Phoenix Rising keeps its homing firebird and shares the burn and decoy behavior.
+- Bomb Bay drops a single heavy bomb per cooldown. The blast clears hostile shots and mines beyond the damage radius, pushes ordinary flyers outward, and briefly interrupts their attacks. Lv6 strengthens the knockback and stagger. The Ace and scripted miniboss units retain their flight paths. Carpet Annihilator still covers a line of five impact points.
+- Ion Wake reduces ordinary pursuers' horizontal movement by 25% for 0.4 s after a wake hit. Seeker gives the locked Ace first priority, then miniboss leaders and elites within its acquisition cone. Basic volleys concentrate most rockets on the priority target, and Swarm Rack concentrates all twelve. Wing Pods trade range and per-shot damage for a quicker close escort volley.
+
+Presentation can read `Flare.settled`, `Shot.decoyed`, `Enemy.ionSlowUntil`, and `Enemy.bombStagger.until`. The existing `bomb-blast` effect carries `clearRadius` and `staggerTicks`, and `flare-spread` still marks the burn footprint.
+
+### Matched bot runs
+
+Compared with `828df97` on desktop at Heat 0 with a fresh profile and zero hangar upgrades. The extra unlocked probe pre-completes gear quests while leaving hangar upgrades at zero. Each arrow goes from baseline to this change.
+
+```sh
+node --experimental-strip-types tools/engagement-probe.mjs --seconds 480 --seeds 12
+npm run sim -- --profile all --seeds 4
+node --experimental-strip-types tools/engagement-probe.mjs --seconds 480 --seeds 12 --unlocked 1
+```
+
+| Pilot | Full sortie clears | Median full sortie duration (s) | Reached 480 s | Mean probe duration (s) | Probe median time to kill (s) |
+|---|---:|---:|---:|---:|---:|
+| Skilled | 1/4 → 1/4 | 410.9 → 393.6 | 1/12 → 1/12 | 326.3 → 359.2 | 2.5 → 1.9 |
+| Average | 0/4 → 0/4 | 240.6 → 244.7 | 0/12 → 1/12 | 236.4 → 272.7 | 5.2 → 4.4 |
+| Weak | 0/4 → 0/4 | 157.9 → 184.9 | 0/12 → 0/12 | 153.8 → 168.4 | 0.9 → 4.8 |
+
+Each full sim batch had one Ace win and zero timeouts. Time from an active Ace to defeat was **34.05 → 30.83 s**, with one win per batch and a different winning seed. Across the fresh-profile probe, median time from first damaging hit to enemy destruction was **3.1 → 3.0 s** (14,637 → 17,363 kills). The unlocked probe median was **4.5 → 4.3 s**. Overall clear rate and median kill time held close in this set, with longer probe survival and a longer weak-pilot kill time. The four-seed clear sample gives limited evidence about clear rates outside these seeds.
+
+| Weapon | Fresh kill share (%) | Fresh DPS | Unlocked kill share (%) | Unlocked DPS |
+|---|---:|---:|---:|---:|
+| Twin | 40.5 → 43.3 | 57.0 → 71.2 | 39.5 → 42.1 | 47.9 → 64.0 |
+| Pods | 7.7 → 8.7 | 57.2 → 59.4 | 5.5 → 5.9 | 78.1 → 100.5 |
+| Seeker | 8.1 → 5.3 | 32.5 → 26.6 | 0.2 → 0.2 | 14.3 → 14.9 |
+| Rail | — | — | 0.4 → 0.4 | 3.2 → 4.2 |
+| Flak | 0.6 → 0.9 | 6.5 → 6.2 | 0.8 → 0.7 | 4.5 → 6.7 |
+| Ion | — | — | 12.1 → 12.8 | 73.1 → 75.6 |
+| Drones | 0.0 → 0.0 | 1.6 → 5.4 | 0.9 → 1.8 | 7.7 → 15.7 |
+| Phoenix | 0.9 → 0.8 | 1.8 → 2.6 | 0.1 → 0.1 | 0.8 → 0.7 |
+| Bomb Bay | 42.2 → 41.0 | 89.7 → 98.4 | 29.2 → 27.4 | 60.1 → 83.3 |
+| Arc | — | — | 11.3 → 8.6 | 38.1 → 41.4 |
+
+Kill share uses the finishing weapon across all three pilot profiles. DPS measures actual HP removed per second equipped, excluding overkill. A dash marks a weapon with zero equipped time. Fresh-profile Drone kills rose from 2 to 8, which rounds to 0.0% in both columns. The largest unlocked DPS shifts were for Drones, Flak, and Bomb Bay. Bot builds and time spent at each rank varied. In the fixed-loadout `tools/p0-weapon-baseline.mjs` runs, the damage and kill counts on all 13 isolated Twin, Rail, Flak, Drones, and Arc fixtures matched.
+
+`npm test` passed 901 tests and `npm run build` passed. The Survivors fidelity replay uses the skilled seed-1 Ace win. The Legacy replay matched `2965b6ea25b192b2888a9b250412b69f3f646ebd3379c19ecf269ff66f21e145` with fidelity on and off.
+
+Raw before-and-after reports from this worktree are saved under `sim-out/weapon-roles/`.

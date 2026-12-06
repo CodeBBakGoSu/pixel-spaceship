@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scaleClimb, scaleTravel } from '../src/data/speed.ts';
 import { CLOSE_EVOLUTIONS } from '../src/data/close-evolutions.ts';
+import { WEAPONS } from '../src/data/items.ts';
 import { createStage, parseStageOptions, stepStage } from '../src/stage.ts';
 import {
   acquireAndFire, advanceAutoOrdnance, advanceFlares, advanceRearBombs, advanceShots, openReversal, STEP, FLARE_GRAVITY,
@@ -215,5 +216,5 @@ test('three ordnance weapons increase the automatic bomb blast radius', () => {
   contact(state, 0, 0);
   advanceRearBombs(state, sea);
   const blast = state.effects.find(effect => effect.kind === 'bomb-blast');
-  assert.ok(Math.abs(blast.radius - scaleTravel(23) * 1.2) < 1e-8);
+  assert.ok(Math.abs(blast.radius - WEAPONS['bomb-bay'].tuning.radius[0] * 1.2) < 1e-8);
 });

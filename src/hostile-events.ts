@@ -25,7 +25,7 @@ export type CombatEvents = {
   wingCue?(cue: WingCombatCue): void;
   weaponFired?(id: WeaponId, evolved: boolean): void;
   muzzle?(shot: Shot, shape: HostileShape, x: number, z: number, alt: number): void;
-  impact?(shot: Shot, x: number, z: number, alt: number): void;
+  impact?(shot: Shot, x: number, z: number, alt: number, kind?: 'flare-decoy'): void;
   graze?(shot: Shot, x: number, z: number, alt: number): void;
   hit?(damage: number, fromX: number, fromZ: number, fromAlt: number, shot?: Shot): void;
   roll?(side: -1 | 1, barrel: boolean): void;

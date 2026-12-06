@@ -35,5 +35,5 @@ test('Twin Cannon solves the 3D intercept for a receding elevated target', () =>
 });
 
 test('Wing Pods solve the 3D intercept for a receding elevated target', () => {
-  assert.ok(fireAgainstMovingTarget('pods', { x: -scaleTravel(35), z: scaleTravel(20), alt: 35 }, 180) < 100);
+  assert.ok(fireAgainstMovingTarget('pods', { x: -scaleTravel(25), z: scaleTravel(15), alt: 30 }, 180) < 100);
 });

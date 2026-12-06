@@ -52,15 +52,17 @@ test('a volley ejects four fanned rank-seven flares aft and inherits the faster 
   assert.ok(zSpeed(boosted) - zSpeed(cruise) > scaleTravel(15));
 });
 
-test('a volley sinks through the next altitude band and burns out at two seconds', () => {
+test('a flare settles behind the aircraft and burns out at two seconds', () => {
   const state = empty();
   run(state, 1);
   assert.ok(state.flares?.length);
   const flare = state.flares[0], initial = flare.alt;
   run(state, 60);
-  assert.ok(flare.alt < initial - 10 && flare.alt > 88);
+  assert.ok(flare.alt < initial && flare.settled);
+  const settled = [flare.x, flare.z, flare.alt];
   run(state, 59);
-  assert.ok(flare.alt < 76 && state.flares.includes(flare));
+  assert.deepEqual([flare.x, flare.z, flare.alt], settled);
+  assert.ok(state.flares.includes(flare));
   run(state, 1);
   assert.equal(state.flares.length, 0);
 });
@@ -75,13 +77,13 @@ test('a same-band Hound aft burns and takes damage over time while the contacts 
   for (let i = 0; i < 25 && !state.flareHit; i++) run(state, 1);
   assert.ok(state.flareHit?.until > state.tick);
   assert.ok(target.burnUntil > state.tick);
-  assert.equal(target.hp, initialHp - flareDamage);
+  assert.equal(target.hp, initialHp);
   assert.equal(above.hp, initialHp);
   assert.equal(ahead.hp, initialHp);
   run(state, 26);
-  assert.equal(target.hp, initialHp - flareDamage);
+  assert.equal(target.hp, initialHp);
   run(state, 1);
-  assert.equal(target.hp, initialHp - flareDamage * 2);
+  assert.equal(target.hp, initialHp - flareDamage);
   assert.equal(above.burnUntil, undefined);
   assert.equal(ahead.burnUntil, undefined);
 });
@@ -97,7 +99,7 @@ test('the Ace burns at a slower damage cadence after a rear flare hit', () => {
   run(state, 1);
   for (let i = 0; i < 25 && !ace.burnUntil; i++) run(state, 1);
   assert.ok(ace.burnUntil > state.tick);
-  assert.equal(ace.hp, ace.maxHp - flareDamage);
+  assert.equal(ace.hp, ace.maxHp);
   state.flares.length = 0;
   const healthOnIgnition = ace.hp;
   run(state, 53);
@@ -163,7 +165,7 @@ test('a delayed bomb blast reopens the rear view at the impact location', () => 
   assert.ok(state.rearGlimpse?.until >= state.tick + 35);
 });
 
-test('a low contact hit after the launch window reopens the rear view', () => {
+test('a contact with a settled flare after the launch window reopens the rear view', () => {
   const state = empty();
   const below = contact(state, 84, 0, 'patrol');
   run(state, 1);
@@ -171,7 +173,7 @@ test('a low contact hit after the launch window reopens the rear view', () => {
   assert.ok(launchWindow > state.tick);
   const flare = state.flares[0];
   state.tick = launchWindow + 1;
-  Object.assign(flare, { x: below.x, z: below.z, alt: below.alt + 4.6, vx: 0, vz: 0, vy: -12 });
+  Object.assign(flare, { x: below.x, z: below.z, alt: below.alt + 3, vx: 0, vz: 0, vy: 0, settled: true });
   advanceFlares(state, () => 35);
   assert.ok(below.burnUntil > state.tick);
   assert.ok(state.tick > launchWindow);

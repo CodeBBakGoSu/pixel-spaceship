@@ -327,7 +327,9 @@ const combatEvents: CombatEvents | undefined = effectsEnabled ? {
     scene?.hostileMuzzle(shot, shape, x, z, alt, state.tick - age);
     if (!primingBullets && (x - state.player.x) ** 2 + (z - state.player.z) ** 2 < 180 ** 2) audio.play('muzzle');
   },
-  impact(shot, x, z, alt) { scene?.hostileImpact(shot, x, z, alt, state.tick - (primingBullets ? 4 : 0)); },
+  impact(shot, x, z, alt, kind) {
+    scene?.hostileImpact(shot, x, z, alt, state.tick - (primingBullets ? 4 : 0), kind === 'flare-decoy');
+  },
   graze(shot, x, z, alt) {
     scene?.hostileGraze(shot, x, z, alt, state.tick - (primingBullets ? 3 : 0));
     feedback.graze(state, frameNow);
